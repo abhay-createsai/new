@@ -1,6 +1,6 @@
 "use strict";
 
-const { createAppHandler } = require("../server");
+const { createAppHandler } = require("../app-server");
 
 let cached = null;
 

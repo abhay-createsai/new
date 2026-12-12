@@ -28,6 +28,9 @@ function sendJson(res, status, data) {
 }
 
 function readJsonBody(req) {
+  if (req.body && typeof req.body === "object") {
+    return Promise.resolve(req.body);
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let bytes = 0;
@@ -83,14 +86,11 @@ function createAppHandler(options = {}) {
 
     try {
       if (pathname === "/api/health" && method === "GET") {
-        return sendJson(res, 200, { ok: true, db: "sqlite", time: new Date().toISOString() });
+        return sendJson(res, 200, { ok: true, db: db.engine || "sqlite", time: new Date().toISOString() });
       }
 
       if (pathname === "/api/bootstrap" && method === "GET") {
-        return sendJson(res, 200, {
-          syllabus,
-          state: db.getState()
-        });
+        return sendJson(res, 200, { syllabus, state: db.getState() });
       }
 
       if (pathname === "/api/state" && method === "GET") {
@@ -151,26 +151,18 @@ function createAppHandler(options = {}) {
         if (!Number.isInteger(dayIdx) || dayIdx < 0 || dayIdx >= syllabus.NDAYS) {
           return sendJson(res, 400, { error: "Invalid day index" });
         }
-        if (!syllabus.SUBJ[subject]) {
-          return sendJson(res, 400, { error: "Invalid subject" });
-        }
-        if (!title) {
-          return sendJson(res, 400, { error: "Task title is required" });
-        }
+        if (!syllabus.SUBJ[subject]) return sendJson(res, 400, { error: "Invalid subject" });
+        if (!title) return sendJson(res, 400, { error: "Task title is required" });
         const task = db.addTask(dayIdx, subject, title);
         return sendJson(res, 201, { ok: true, task, state: db.getState() });
       }
 
       if (pathname.startsWith("/api/tasks/") && (method === "PATCH" || method === "DELETE")) {
         const id = Number(pathname.slice("/api/tasks/".length));
-        if (!Number.isInteger(id) || id <= 0) {
-          return sendJson(res, 400, { error: "Invalid task id" });
-        }
+        if (!Number.isInteger(id) || id <= 0) return sendJson(res, 400, { error: "Invalid task id" });
         if (method === "PATCH") {
           const body = await readJsonBody(req);
-          if (body.subject && !syllabus.SUBJ[body.subject]) {
-            return sendJson(res, 400, { error: "Invalid subject" });
-          }
+          if (body.subject && !syllabus.SUBJ[body.subject]) return sendJson(res, 400, { error: "Invalid subject" });
           const task = db.updateTask(id, body);
           if (!task) return sendJson(res, 404, { error: "Task not found" });
           return sendJson(res, 200, { ok: true, task, state: db.getState() });
@@ -183,9 +175,7 @@ function createAppHandler(options = {}) {
       if (pathname === "/api/sessions" && method === "POST") {
         const body = await readJsonBody(req);
         const subject = String(body.subject || "DS");
-        if (!syllabus.SUBJ[subject]) {
-          return sendJson(res, 400, { error: "Invalid subject" });
-        }
+        if (!syllabus.SUBJ[subject]) return sendJson(res, 400, { error: "Invalid subject" });
         const dayIdx = Number.isInteger(Number(body.dayIdx)) ? Number(body.dayIdx) : 0;
         const session = db.addSession(subject, body.durationMin || 25, dayIdx, body.taskNote || "");
         return sendJson(res, 201, { ok: true, session, state: db.getState() });
@@ -201,7 +191,6 @@ function createAppHandler(options = {}) {
         return sendJson(res, 404, { error: "API route not found" });
       }
 
-      // Serve static files from public/
       const reqPath = pathname === "/" ? "/index.html" : pathname;
       const safeRel = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, "");
       let filePath = path.join(publicDir, safeRel);
@@ -235,15 +224,6 @@ function createAppServer(options = {}) {
   const server = http.createServer(handler);
   server.on("close", () => db.close());
   return { server, db };
-}
-
-if (require.main === module) {
-  const PORT = Number(process.env.PORT) || 3456;
-  const HOST = process.env.HOST || "0.0.0.0";
-  const { server } = createAppServer();
-  server.listen(PORT, HOST, () => {
-    console.log(`Finals Tracker running at http://${HOST}:${PORT}`);
-  });
 }
 
 module.exports = { createAppServer, createAppHandler };

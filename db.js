@@ -2,52 +2,261 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { DatabaseSync } = require("node:sqlite");
+
+let DatabaseSync = null;
+try {
+  ({ DatabaseSync } = require("node:sqlite"));
+} catch {
+  DatabaseSync = null;
+}
+
+function createJsonDatabase(jsonPath) {
+  let store = {
+    done: {},
+    notes: {},
+    customPlans: {},
+    customTasks: [],
+    nextTaskId: 1,
+    sessions: [],
+    nextSessionId: 1,
+    settings: { email: "", notifyTime: "21:30", notifyEnabled: false }
+  };
+
+  try {
+    if (fs.existsSync(jsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        store = Object.assign(store, parsed);
+      }
+    }
+  } catch {}
+
+  function persist() {
+    try {
+      fs.mkdirSync(path.dirname(jsonPath), { recursive: true });
+      fs.writeFileSync(jsonPath, JSON.stringify(store), "utf8");
+    } catch {}
+  }
+
+  function getState() {
+    const minutesBySubject = {};
+    const minutesByDay = {};
+    let totalMinutes = 0;
+    for (const s of store.sessions) {
+      minutesBySubject[s.subject] = (minutesBySubject[s.subject] || 0) + s.durationMin;
+      minutesByDay[s.dayIdx] = (minutesByDay[s.dayIdx] || 0) + s.durationMin;
+      totalMinutes += s.durationMin;
+    }
+    return {
+      done: { ...store.done },
+      notes: { ...store.notes },
+      customPlans: { ...store.customPlans },
+      customTasks: store.customTasks.map((t) => ({ ...t })),
+      sessions: store.sessions.slice(0, 120),
+      settings: { ...store.settings },
+      focusStats: { totalMinutes, minutesBySubject, minutesByDay }
+    };
+  }
+
+  function setProgressBatch(keys, isDone) {
+    for (const k of keys) {
+      if (typeof k !== "string" || !k.trim()) continue;
+      if (isDone) store.done[k] = true;
+      else delete store.done[k];
+    }
+    persist();
+  }
+
+  function importProgressMap(doneMap) {
+    if (!doneMap || typeof doneMap !== "object") return 0;
+    let count = 0;
+    for (const k of Object.keys(doneMap)) {
+      if (doneMap[k]) {
+        store.done[k] = true;
+        count++;
+      }
+    }
+    persist();
+    return count;
+  }
+
+  function saveNote(dayIdx, note) {
+    const trimmed = String(note || "").trim();
+    if (!trimmed) delete store.notes[dayIdx];
+    else store.notes[dayIdx] = trimmed;
+    persist();
+    return trimmed;
+  }
+
+  function saveDayPlan(dayIdx, items) {
+    store.customPlans[dayIdx] = items;
+    persist();
+    return items;
+  }
+
+  function resetDayPlan(dayIdx) {
+    delete store.customPlans[dayIdx];
+    persist();
+  }
+
+  function addTask(dayIdx, subject, title) {
+    const cleanTitle = String(title || "").trim();
+    if (!cleanTitle) return null;
+    const task = {
+      id: store.nextTaskId++,
+      dayIdx,
+      subject,
+      title: cleanTitle,
+      done: false,
+      createdAt: new Date().toISOString()
+    };
+    store.customTasks.push(task);
+    persist();
+    return { ...task };
+  }
+
+  function updateTask(id, patch) {
+    const t = store.customTasks.find((x) => x.id === id);
+    if (!t) return null;
+    if (typeof patch.done === "boolean") t.done = patch.done;
+    if (typeof patch.title === "string" && patch.title.trim()) t.title = patch.title.trim();
+    if (typeof patch.subject === "string" && patch.subject.trim()) t.subject = patch.subject.trim();
+    persist();
+    return { ...t };
+  }
+
+  function deleteTask(id) {
+    const before = store.customTasks.length;
+    store.customTasks = store.customTasks.filter((x) => x.id !== id);
+    if (store.customTasks.length !== before) {
+      persist();
+      return true;
+    }
+    return false;
+  }
+
+  function addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
+    const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
+    const note = String(taskNote || "").trim().slice(0, 160);
+    const sess = {
+      id: store.nextSessionId++,
+      subject,
+      durationMin: mins,
+      dayIdx: Number(dayIdx) || 0,
+      taskNote: note,
+      completedAt: new Date().toISOString()
+    };
+    store.sessions.unshift(sess);
+    persist();
+    return sess;
+  }
+
+  function saveSettings(patch) {
+    if (typeof patch.email === "string") store.settings.email = patch.email.trim();
+    if (typeof patch.notifyTime === "string") store.settings.notifyTime = patch.notifyTime.trim();
+    if (typeof patch.notifyEnabled === "boolean") store.settings.notifyEnabled = patch.notifyEnabled;
+    persist();
+  }
+
+  function restoreSnapshot(snap) {
+    if (!snap || typeof snap !== "object") return false;
+    if (snap.done && typeof snap.done === "object") importProgressMap(snap.done);
+    if (snap.notes && typeof snap.notes === "object") {
+      for (const k of Object.keys(snap.notes)) saveNote(Number(k), snap.notes[k]);
+    }
+    if (snap.customPlans && typeof snap.customPlans === "object") {
+      for (const k of Object.keys(snap.customPlans)) {
+        if (Array.isArray(snap.customPlans[k])) saveDayPlan(Number(k), snap.customPlans[k]);
+      }
+    }
+    if (Array.isArray(snap.customTasks)) {
+      for (const t of snap.customTasks) {
+        if (t && t.title) {
+          const created = addTask(Number(t.dayIdx) || 0, String(t.subject || "DS"), String(t.title));
+          if (created && t.done) updateTask(created.id, { done: true });
+        }
+      }
+    }
+    if (Array.isArray(snap.sessions)) {
+      for (const s of snap.sessions.slice().reverse()) {
+        if (s && s.subject && s.durationMin) {
+          addSession(String(s.subject), Number(s.durationMin), Number(s.dayIdx) || 0, String(s.taskNote || ""));
+        }
+      }
+    }
+    if (snap.settings && typeof snap.settings === "object") saveSettings(snap.settings);
+    return true;
+  }
+
+  return {
+    engine: "json",
+    getState,
+    setProgressBatch,
+    importProgressMap,
+    saveNote,
+    saveDayPlan,
+    resetDayPlan,
+    addTask,
+    updateTask,
+    deleteTask,
+    addSession,
+    saveSettings,
+    restoreSnapshot,
+    close: () => {}
+  };
+}
 
 function createDatabase(dbPath) {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
+  if (!DatabaseSync) {
+    return createJsonDatabase(dbPath.replace(/\.db$/i, ".json"));
+  }
 
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS progress (
-      topic_key TEXT PRIMARY KEY,
-      done INTEGER NOT NULL DEFAULT 1,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS day_notes (
-      day_idx INTEGER PRIMARY KEY,
-      note TEXT NOT NULL DEFAULT '',
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS day_plans (
-      day_idx INTEGER PRIMARY KEY,
-      items_json TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS custom_tasks (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      day_idx INTEGER NOT NULL,
-      subject TEXT NOT NULL,
-      title TEXT NOT NULL,
-      done INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS study_sessions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      subject TEXT NOT NULL,
-      duration_min INTEGER NOT NULL,
-      day_idx INTEGER NOT NULL DEFAULT 0,
-      task_note TEXT NOT NULL DEFAULT '',
-      completed_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS user_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `);
+  let db;
+  try {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    db = new DatabaseSync(dbPath);
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS progress (
+        topic_key TEXT PRIMARY KEY,
+        done INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS day_notes (
+        day_idx INTEGER PRIMARY KEY,
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS day_plans (
+        day_idx INTEGER PRIMARY KEY,
+        items_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS custom_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        day_idx INTEGER NOT NULL,
+        subject TEXT NOT NULL,
+        title TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS study_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        subject TEXT NOT NULL,
+        duration_min INTEGER NOT NULL,
+        day_idx INTEGER NOT NULL DEFAULT 0,
+        task_note TEXT NOT NULL DEFAULT '',
+        completed_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS user_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `);
+  } catch {
+    return createJsonDatabase(dbPath.replace(/\.db$/i, ".json"));
+  }
 
-  // Safe migration for existing DBs created before day_idx / task_note columns existed
   try { db.exec("ALTER TABLE study_sessions ADD COLUMN day_idx INTEGER NOT NULL DEFAULT 0"); } catch {}
   try { db.exec("ALTER TABLE study_sessions ADD COLUMN task_note TEXT NOT NULL DEFAULT ''"); } catch {}
 
@@ -94,29 +303,18 @@ function createDatabase(dbPath) {
 
   function getState() {
     const done = {};
-    for (const row of stmtAllProgress.all()) {
-      done[row.topic_key] = true;
-    }
+    for (const row of stmtAllProgress.all()) done[row.topic_key] = true;
 
     const notes = {};
-    for (const row of stmtAllNotes.all()) {
-      if (row.note) notes[row.day_idx] = row.note;
-    }
+    for (const row of stmtAllNotes.all()) { if (row.note) notes[row.day_idx] = row.note; }
 
     const customPlans = {};
     for (const row of stmtAllPlans.all()) {
-      try {
-        customPlans[row.day_idx] = JSON.parse(row.items_json);
-      } catch {}
+      try { customPlans[row.day_idx] = JSON.parse(row.items_json); } catch {}
     }
 
     const customTasks = stmtAllTasks.all().map((t) => ({
-      id: t.id,
-      dayIdx: t.dayIdx,
-      subject: t.subject,
-      title: t.title,
-      done: Boolean(t.done),
-      createdAt: t.createdAt
+      id: t.id, dayIdx: t.dayIdx, subject: t.subject, title: t.title, done: Boolean(t.done), createdAt: t.createdAt
     }));
 
     const sessions = stmtAllSessions.all();
@@ -127,9 +325,7 @@ function createDatabase(dbPath) {
       totalMinutes += row.minutes;
     }
     const minutesByDay = {};
-    for (const row of stmtSessionDayTotals.all()) {
-      minutesByDay[row.dayIdx] = row.minutes;
-    }
+    for (const row of stmtSessionDayTotals.all()) minutesByDay[row.dayIdx] = row.minutes;
 
     const settings = { email: "", notifyTime: "21:30", notifyEnabled: false };
     for (const row of stmtAllSettings.all()) {
@@ -138,17 +334,8 @@ function createDatabase(dbPath) {
     }
 
     return {
-      done,
-      notes,
-      customPlans,
-      customTasks,
-      sessions,
-      settings,
-      focusStats: {
-        totalMinutes,
-        minutesBySubject,
-        minutesByDay
-      }
+      done, notes, customPlans, customTasks, sessions, settings,
+      focusStats: { totalMinutes, minutesBySubject, minutesByDay }
     };
   }
 
@@ -162,10 +349,7 @@ function createDatabase(dbPath) {
         else stmtDeleteProgress.run(k);
       }
       db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
+    } catch (err) { db.exec("ROLLBACK"); throw err; }
   }
 
   function importProgressMap(doneMap) {
@@ -176,24 +360,15 @@ function createDatabase(dbPath) {
     db.exec("BEGIN");
     try {
       let count = 0;
-      for (const k of keys) {
-        stmtUpsertProgress.run(k, 1, now);
-        count++;
-      }
+      for (const k of keys) { stmtUpsertProgress.run(k, 1, now); count++; }
       db.exec("COMMIT");
       return count;
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
+    } catch (err) { db.exec("ROLLBACK"); throw err; }
   }
 
   function saveNote(dayIdx, note) {
     const trimmed = String(note || "").trim();
-    if (!trimmed) {
-      stmtDeleteNote.run(dayIdx);
-      return "";
-    }
+    if (!trimmed) { stmtDeleteNote.run(dayIdx); return ""; }
     stmtUpsertNote.run(dayIdx, trimmed, new Date().toISOString());
     return trimmed;
   }
@@ -203,9 +378,7 @@ function createDatabase(dbPath) {
     return items;
   }
 
-  function resetDayPlan(dayIdx) {
-    stmtDeletePlan.run(dayIdx);
-  }
+  function resetDayPlan(dayIdx) { stmtDeletePlan.run(dayIdx); }
 
   function addTask(dayIdx, subject, title) {
     const cleanTitle = String(title || "").trim();
@@ -226,10 +399,7 @@ function createDatabase(dbPath) {
     return updated ? { ...updated, done: Boolean(updated.done) } : null;
   }
 
-  function deleteTask(id) {
-    const info = stmtDeleteTask.run(id);
-    return info.changes > 0;
-  }
+  function deleteTask(id) { return stmtDeleteTask.run(id).changes > 0; }
 
   function addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
     const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
@@ -250,20 +420,14 @@ function createDatabase(dbPath) {
     try {
       const now = new Date().toISOString();
       if (snap.done && typeof snap.done === "object") {
-        for (const k of Object.keys(snap.done)) {
-          if (snap.done[k]) stmtUpsertProgress.run(k, 1, now);
-        }
+        for (const k of Object.keys(snap.done)) { if (snap.done[k]) stmtUpsertProgress.run(k, 1, now); }
       }
       if (snap.notes && typeof snap.notes === "object") {
-        for (const idx of Object.keys(snap.notes)) {
-          if (snap.notes[idx]) stmtUpsertNote.run(Number(idx), String(snap.notes[idx]), now);
-        }
+        for (const idx of Object.keys(snap.notes)) { if (snap.notes[idx]) stmtUpsertNote.run(Number(idx), String(snap.notes[idx]), now); }
       }
       if (snap.customPlans && typeof snap.customPlans === "object") {
         for (const idx of Object.keys(snap.customPlans)) {
-          if (Array.isArray(snap.customPlans[idx])) {
-            stmtUpsertPlan.run(Number(idx), JSON.stringify(snap.customPlans[idx]), now);
-          }
+          if (Array.isArray(snap.customPlans[idx])) stmtUpsertPlan.run(Number(idx), JSON.stringify(snap.customPlans[idx]), now);
         }
       }
       if (Array.isArray(snap.customTasks)) {
@@ -281,32 +445,18 @@ function createDatabase(dbPath) {
           }
         }
       }
-      if (snap.settings && typeof snap.settings === "object") {
-        saveSettings(snap.settings);
-      }
+      if (snap.settings && typeof snap.settings === "object") saveSettings(snap.settings);
       db.exec("COMMIT");
       return true;
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
+    } catch (err) { db.exec("ROLLBACK"); throw err; }
   }
 
   return {
-    getState,
-    setProgressBatch,
-    importProgressMap,
-    saveNote,
-    saveDayPlan,
-    resetDayPlan,
-    addTask,
-    updateTask,
-    deleteTask,
-    addSession,
-    saveSettings,
-    restoreSnapshot,
+    engine: "sqlite",
+    getState, setProgressBatch, importProgressMap, saveNote, saveDayPlan, resetDayPlan,
+    addTask, updateTask, deleteTask, addSession, saveSettings, restoreSnapshot,
     close: () => db.close()
   };
 }
 
-module.exports = { createDatabase };
+module.exports = { createDatabase, createJsonDatabase };

@@ -1,10 +1,10 @@
 {
   "name": "finals-tracker",
   "version": "2.0.0",
-  "description": "Full-stack Semester III Finals Study Tracker with Calendar, SQLite persistence, Focus Timer, and WebGL smoke backdrop.",
-  "main": "server.js",
+  "description": "Full-stack Semester III Finals Study Tracker with Calendar, SQLite persistence, Focus Mode, and WebGL smoke backdrop.",
+  "main": "start.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node start.js",
     "test": "node test/api.test.js"
   },
   "engines": {

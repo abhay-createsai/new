@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createAppServer } = require("../server");
+const { createAppServer } = require("../app-server");
+const { createJsonDatabase } = require("../db");
 
 test("Full-stack API CRUD, editable plan, focus sessions, settings, and unit short names", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "finals-tracker-test-"));
@@ -109,9 +110,12 @@ test("Full-stack API CRUD, editable plan, focus sessions, settings, and unit sho
     assert.equal(restoreRes.state.notes["1"], "Restored note");
     assert.equal(restoreRes.state.customPlans["1"][0].u, 1);
 
-    // 6c. Vercel serverless adapter export check
+    // 6c. Vercel serverless adapter export check + JSON fallback engine check
     const vercelHandler = require("../api/index.js");
     assert.equal(typeof vercelHandler, "function");
+    const jsonDb = createJsonDatabase(path.join(tmpDir, "fallback.json"));
+    jsonDb.setProgressBatch(["DS.1.0"], true);
+    assert.equal(jsonDb.getState().done["DS.1.0"], true);
 
     // 7. Serve index.html with Calendar as 2nd nav item
     const html = await fetch(`${base}/`).then((r) => r.text());
