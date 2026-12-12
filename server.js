@@ -68,7 +68,7 @@ function sanitizePlanItems(items) {
 }
 
 function createAppServer(options = {}) {
-  const dbPath = options.dbPath || path.join(__dirname, "data", "finals.db");
+  const dbPath = options.dbPath || process.env.DB_PATH || path.join(__dirname, "data", "finals.db");
   const publicDir = options.publicDir || path.join(__dirname, "public");
   const db = createDatabase(dbPath);
 
@@ -223,9 +223,10 @@ function createAppServer(options = {}) {
 
 if (require.main === module) {
   const PORT = Number(process.env.PORT) || 3456;
+  const HOST = process.env.HOST || "0.0.0.0";
   const { server } = createAppServer();
-  server.listen(PORT, "127.0.0.1", () => {
-    console.log(`Finals Tracker running at http://127.0.0.1:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`Finals Tracker running at http://${HOST}:${PORT}`);
   });
 }
 
