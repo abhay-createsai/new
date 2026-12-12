@@ -1,10 +1,19 @@
 "use strict";
 
 const http = require("node:http");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createDatabase } = require("./db");
+const {
+  hashPassword,
+  verifyPassword,
+  signSession,
+  verifySession,
+  parseCookies,
+  loadAuthConfig
+} = require("./auth");
 const syllabus = require("./syllabus");
 
 const MIME = {
@@ -18,13 +27,13 @@ const MIME = {
   ".ico": "image/x-icon"
 };
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders = {}) {
   const payload = JSON.stringify(data);
-  res.writeHead(status, {
+  res.writeHead(status, Object.assign({
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(payload),
     "Cache-Control": "no-store"
-  });
+  }, extraHeaders));
   res.end(payload);
 }
 
@@ -72,6 +81,12 @@ function sanitizePlanItems(items) {
   return clean;
 }
 
+function buildCookieHeader(name, value, maxAgeSec, isHttps) {
+  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAgeSec}`];
+  if (isHttps) parts.push("Secure");
+  return parts.join("; ");
+}
+
 function createAppHandler(options = {}) {
   const defaultDbPath = process.env.VERCEL
     ? path.join(os.tmpdir(), "finals.db")
@@ -80,10 +95,33 @@ function createAppHandler(options = {}) {
   const publicDir = options.publicDir || path.join(__dirname, "public");
   const db = options.db || createDatabase(dbPath);
 
+  const authCfg = loadAuthConfig(__dirname);
+  const envPass = process.env.APP_PASSWORD;
+  const optPass = options.password;
+  const passwordHash = optPass
+    ? hashPassword(optPass)
+    : (envPass ? hashPassword(envPass) : (authCfg.passwordHash || null));
+  const authEnabled = Boolean(passwordHash);
+  const sessionSecret = process.env.SESSION_SECRET ||
+    authCfg.sessionSecret ||
+    (passwordHash ? crypto.createHmac("sha256", "finals-tracker-session").update(passwordHash).digest("hex") : "dev");
+
+  function isAuthenticated(req) {
+    if (!authEnabled) return true;
+    const cookies = parseCookies(req.headers.cookie);
+    if (cookies.ft_session && verifySession(cookies.ft_session, sessionSecret)) return true;
+    const authHdr = req.headers.authorization || "";
+    if (authHdr.startsWith("Bearer ")) {
+      return verifySession(authHdr.slice(7).trim(), sessionSecret);
+    }
+    return false;
+  }
+
   const handler = async (req, res) => {
     const url = new URL(req.url || "/", "http://localhost");
     const pathname = url.pathname;
     const method = req.method || "GET";
+    const isHttps = req.headers["x-forwarded-proto"] === "https" || Boolean(process.env.VERCEL);
 
     try {
       if (pathname === "/api/health" && method === "GET") {
@@ -91,8 +129,41 @@ function createAppHandler(options = {}) {
           ok: true,
           db: db.engine || "sqlite",
           persistent: Boolean(db.persistent),
+          authEnabled,
           time: new Date().toISOString()
         });
+      }
+
+      if (pathname === "/api/auth/status" && method === "GET") {
+        return sendJson(res, 200, {
+          authEnabled,
+          authenticated: isAuthenticated(req)
+        });
+      }
+
+      if (pathname === "/api/auth/login" && method === "POST") {
+        if (!authEnabled) {
+          return sendJson(res, 200, { ok: true, authenticated: true });
+        }
+        const body = await readJsonBody(req);
+        const pass = String(body.password || "");
+        if (!verifyPassword(pass, passwordHash)) {
+          return sendJson(res, 401, { ok: false, error: "Incorrect password" });
+        }
+        const token = signSession(sessionSecret);
+        return sendJson(res, 200, { ok: true, authenticated: true, token }, {
+          "Set-Cookie": buildCookieHeader("ft_session", token, 30 * 24 * 3600, isHttps)
+        });
+      }
+
+      if (pathname === "/api/auth/logout" && method === "POST") {
+        return sendJson(res, 200, { ok: true, authenticated: false }, {
+          "Set-Cookie": buildCookieHeader("ft_session", "", 0, isHttps)
+        });
+      }
+
+      if (pathname.startsWith("/api/") && !isAuthenticated(req)) {
+        return sendJson(res, 401, { error: "Authentication required", locked: true });
       }
 
       if (pathname === "/api/bootstrap" && method === "GET") {
@@ -180,6 +251,27 @@ function createAppHandler(options = {}) {
         }
         const deleted = await db.deleteTask(id);
         if (!deleted) return sendJson(res, 404, { error: "Task not found" });
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
+      }
+
+      if (pathname === "/api/focus" && (method === "PUT" || method === "DELETE")) {
+        if (method === "DELETE") {
+          await db.setActiveFocus(null);
+          return sendJson(res, 200, { ok: true, state: await db.getState() });
+        }
+        const body = await readJsonBody(req);
+        const subject = body.subject && syllabus.SUBJ[body.subject] ? body.subject : "DS";
+        const mode = ["pomo25", "pomo50", "stopwatch"].includes(body.mode) ? body.mode : "pomo25";
+        const patch = {
+          running: Boolean(body.running),
+          mode,
+          subject,
+          taskNote: String(body.taskNote || "").trim().slice(0, 140),
+          startedAt: body.running ? (body.startedAt || new Date().toISOString()) : null,
+          accumulatedSec: Math.max(0, Math.floor(Number(body.accumulatedSec) || 0)),
+          durationSec: Math.max(60, Math.floor(Number(body.durationSec) || (mode === "pomo50" ? 3000 : 1500)))
+        };
+        await db.setActiveFocus(patch);
         return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 

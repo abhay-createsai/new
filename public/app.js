@@ -7,6 +7,7 @@
   var LS_LEGACY = "finals-tracker-done";
   var LS_BACKUP = "finals-tracker-v2-backup";
   var LS_SYLLABUS = "finals-tracker-syllabus-cache";
+  var LS_TOKEN = "finals-tracker-session-token";
 
   var syllabus = null;
   var START = new Date(2026, 11, 12);
@@ -119,14 +120,33 @@
   }
 
   /* ---------- API Calls ---------- */
+  function getToken() {
+    try { return localStorage.getItem(LS_TOKEN) || ""; } catch (e) { return ""; }
+  }
+  function setToken(tok) {
+    try {
+      if (tok) localStorage.setItem(LS_TOKEN, tok);
+      else localStorage.removeItem(LS_TOKEN);
+    } catch (e) {}
+  }
+
   async function api(url, opts) {
     var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     var tid = ctrl ? setTimeout(function () { ctrl.abort(); }, 5000) : 0;
+    var hdrs = { "Content-Type": "application/json" };
+    var tok = getToken();
+    if (tok) hdrs.Authorization = "Bearer " + tok;
     try {
       var res = await fetch(url, Object.assign({
-        headers: { "Content-Type": "application/json" },
+        headers: hdrs,
+        credentials: "same-origin",
         signal: ctrl ? ctrl.signal : undefined
       }, opts || {}));
+      if (res.status === 401 && url !== "/api/auth/login") {
+        setToken("");
+        showLockGate();
+        throw new Error("Unauthorized");
+      }
       if (!res.ok) throw new Error("HTTP " + res.status);
       return res.json();
     } finally {
@@ -724,8 +744,26 @@
     fill();
   }
 
-  /* ---------- Focus Mode Logic ---------- */
-  var focus = { mode: "pomo25", sec: 25 * 60, elapsed: 0, running: false, id: 0 };
+  /* ---------- Synced Focus Mode Logic ---------- */
+  var focus = {
+    mode: "pomo25",
+    subject: "DS",
+    taskNote: "",
+    running: false,
+    startedAt: null,
+    accumulatedSec: 0,
+    durationSec: 25 * 60,
+    tickId: 0
+  };
+
+  function getFocusElapsed() {
+    var base = Number(focus.accumulatedSec) || 0;
+    if (focus.running && focus.startedAt) {
+      var delta = Math.floor((Date.now() - Date.parse(focus.startedAt)) / 1000);
+      if (delta > 0) base += delta;
+    }
+    return Math.max(0, base);
+  }
 
   function formatFocusTime(sec) {
     var h = Math.floor(sec / 3600);
@@ -734,23 +772,74 @@
     return h > 0 ? (pad2(h) + ":" + pad2(m) + ":" + pad2(s)) : (pad2(m) + ":" + pad2(s));
   }
 
+  function applyFocusFromState(af) {
+    if (!af) return;
+    focus.running = Boolean(af.running);
+    focus.mode = af.mode || "pomo25";
+    focus.subject = af.subject || "DS";
+    focus.taskNote = af.taskNote || "";
+    focus.startedAt = af.startedAt || null;
+    focus.accumulatedSec = Number(af.accumulatedSec) || 0;
+    focus.durationSec = Number(af.durationSec) || (focus.mode === "pomo50" ? 3000 : 1500);
+
+    document.querySelectorAll(".mode-pill").forEach(function (p) {
+      p.classList.toggle("active", p.getAttribute("data-fmode") === focus.mode);
+    });
+    var sel = document.getElementById("focus-subj");
+    var noteEl = document.getElementById("focus-note");
+    if (sel && sel.options.length && SUBJ[focus.subject]) sel.value = focus.subject;
+    if (noteEl && document.activeElement !== noteEl) noteEl.value = focus.taskNote;
+    updateFocusUI();
+  }
+
+  async function syncFocusServer(patch) {
+    ui.mutating = true;
+    try {
+      var data = patch === null
+        ? await api("/api/focus", { method: "DELETE" })
+        : await api("/api/focus", { method: "PUT", body: JSON.stringify(patch) });
+      applyState(data.state);
+      applyFocusFromState(dbState.activeFocus);
+      setSyncPill(true);
+    } catch (e) {
+      setSyncPill(false);
+    } finally {
+      ui.mutating = false;
+    }
+  }
+
   function updateFocusUI() {
     var clk = document.getElementById("focus-clock");
     var sub = document.getElementById("focus-subline");
     var btn = document.getElementById("focus-start-btn");
     var topBtn = document.getElementById("open-focus-btn");
     var topLbl = document.getElementById("topbar-timer-label");
-    if (!clk) return;
 
-    var shown = focus.mode === "stopwatch" ? focus.elapsed : focus.sec;
-    clk.textContent = formatFocusTime(shown);
-    sub.textContent = focus.running
-      ? ("Studying · " + Math.floor(focus.elapsed / 60) + "m logged so far")
-      : (focus.elapsed > 0 ? ("Paused · " + Math.floor(focus.elapsed / 60) + "m elapsed") : "Ready to focus");
-    btn.textContent = focus.running ? "Pause" : (focus.elapsed > 0 ? "Resume" : "Start Session");
+    var elapsed = getFocusElapsed();
+    var remaining = Math.max(0, focus.durationSec - elapsed);
+    var shown = focus.mode === "stopwatch" ? elapsed : remaining;
+
+    if (focus.running && focus.mode !== "stopwatch" && remaining <= 0) {
+      focus.running = false;
+      var autoMins = Math.max(1, Math.round(focus.durationSec / 60));
+      var autoSubj = focus.subject;
+      var autoNote = focus.taskNote;
+      focus.accumulatedSec = 0;
+      focus.startedAt = null;
+      logFocusSession(autoSubj, autoMins, ui.day, autoNote);
+      return;
+    }
+
+    if (clk) clk.textContent = formatFocusTime(shown);
+    if (sub) {
+      sub.textContent = focus.running
+        ? ("Live on all devices · " + focus.subject + " · " + Math.floor(elapsed / 60) + "m elapsed")
+        : (elapsed > 0 ? ("Paused · " + focus.subject + " · " + Math.floor(elapsed / 60) + "m elapsed") : "Ready to focus");
+    }
+    if (btn) btn.textContent = focus.running ? "Pause" : (elapsed > 0 ? "Resume" : "Start Session");
     if (topBtn && topLbl) {
       topBtn.classList.toggle("active", focus.running);
-      topLbl.textContent = focus.running ? formatFocusTime(shown) : "Focus Mode";
+      topLbl.textContent = focus.running ? (formatFocusTime(shown) + " · " + focus.subject) : (elapsed > 0 ? ("Paused · " + focus.subject) : "Focus Mode");
     }
   }
 
@@ -768,15 +857,24 @@
   }
 
   function setFocusMode(mode) {
-    clearInterval(focus.id);
     focus.running = false;
     focus.mode = mode;
-    focus.elapsed = 0;
-    focus.sec = mode === "pomo50" ? 50 * 60 : (mode === "pomo25" ? 25 * 60 : 0);
+    focus.startedAt = null;
+    focus.accumulatedSec = 0;
+    focus.durationSec = mode === "pomo50" ? 50 * 60 : (mode === "pomo25" ? 25 * 60 : 0);
     document.querySelectorAll(".mode-pill").forEach(function (p) {
       p.classList.toggle("active", p.getAttribute("data-fmode") === mode);
     });
     updateFocusUI();
+    syncFocusServer({
+      running: false,
+      mode: focus.mode,
+      subject: focus.subject,
+      taskNote: focus.taskNote,
+      startedAt: null,
+      accumulatedSec: 0,
+      durationSec: focus.durationSec || 1500
+    });
   }
 
   function openFocusModal(subj, note) {
@@ -787,8 +885,18 @@
     if (!sel.options.length) {
       sel.innerHTML = ORDER.map(function (s) { return '<option value="' + s + '">' + s + ' · ' + SUBJ[s].name + '</option>'; }).join("");
     }
-    if (subj && SUBJ[subj]) sel.value = subj;
-    if (typeof note === "string" && noteEl) noteEl.value = note;
+    if (subj && SUBJ[subj]) {
+      focus.subject = subj;
+      sel.value = subj;
+    } else if (SUBJ[focus.subject]) {
+      sel.value = focus.subject;
+    }
+    if (typeof note === "string" && noteEl) {
+      focus.taskNote = note;
+      noteEl.value = note;
+    } else if (noteEl) {
+      noteEl.value = focus.taskNote || "";
+    }
     renderFocusHistory();
     updateFocusUI();
     modal.hidden = false;
@@ -803,46 +911,58 @@
       btn.addEventListener("click", function () { setFocusMode(btn.getAttribute("data-fmode")); });
     });
     document.getElementById("focus-start-btn").addEventListener("click", function () {
+      var sel = document.getElementById("focus-subj");
+      var noteEl = document.getElementById("focus-note");
+      focus.subject = sel ? sel.value : focus.subject;
+      focus.taskNote = noteEl ? noteEl.value.trim() : focus.taskNote;
+
       if (focus.running) {
-        clearInterval(focus.id);
+        focus.accumulatedSec = getFocusElapsed();
         focus.running = false;
-        updateFocusUI();
+        focus.startedAt = null;
       } else {
         focus.running = true;
-        updateFocusUI();
-        focus.id = setInterval(function () {
-          focus.elapsed++;
-          if (focus.mode !== "stopwatch") {
-            focus.sec--;
-            if (focus.sec <= 0) {
-              clearInterval(focus.id);
-              focus.running = false;
-              var mins = Math.max(1, Math.round(focus.elapsed / 60));
-              var s = document.getElementById("focus-subj").value;
-              var n = document.getElementById("focus-note").value;
-              focus.elapsed = 0;
-              focus.sec = focus.mode === "pomo50" ? 50 * 60 : 25 * 60;
-              logFocusSession(s, mins, ui.day, n);
-            }
-          }
-          updateFocusUI();
-        }, 1000);
+        focus.startedAt = new Date().toISOString();
       }
+      updateFocusUI();
+      syncFocusServer({
+        running: focus.running,
+        mode: focus.mode,
+        subject: focus.subject,
+        taskNote: focus.taskNote,
+        startedAt: focus.startedAt,
+        accumulatedSec: focus.accumulatedSec,
+        durationSec: focus.durationSec || 1500
+      });
     });
     document.getElementById("focus-log-btn").addEventListener("click", function () {
-      clearInterval(focus.id);
+      var elapsed = getFocusElapsed();
+      var mins = Math.max(1, Math.round(elapsed / 60));
+      var sel = document.getElementById("focus-subj");
+      var noteEl = document.getElementById("focus-note");
+      var s = sel ? sel.value : focus.subject;
+      var n = noteEl ? noteEl.value.trim() : focus.taskNote;
       focus.running = false;
-      var mins = Math.max(1, Math.round(focus.elapsed / 60));
-      var s = document.getElementById("focus-subj").value;
-      var n = document.getElementById("focus-note").value;
-      focus.elapsed = 0;
-      focus.sec = focus.mode === "pomo50" ? 50 * 60 : (focus.mode === "pomo25" ? 25 * 60 : 0);
+      focus.startedAt = null;
+      focus.accumulatedSec = 0;
+      focus.durationSec = focus.mode === "pomo50" ? 50 * 60 : (focus.mode === "pomo25" ? 25 * 60 : 0);
       updateFocusUI();
       logFocusSession(s, mins, ui.day, n);
     });
     document.getElementById("focus-reset-btn").addEventListener("click", function () {
-      setFocusMode(focus.mode);
+      focus.running = false;
+      focus.startedAt = null;
+      focus.accumulatedSec = 0;
+      focus.durationSec = focus.mode === "pomo50" ? 50 * 60 : (focus.mode === "pomo25" ? 25 * 60 : 0);
+      updateFocusUI();
+      syncFocusServer(null);
     });
+
+    if (!focus.tickId) {
+      focus.tickId = setInterval(function () {
+        if (focus.running) updateFocusUI();
+      }, 1000);
+    }
   }
 
   /* ---------- End-of-Day Summary & Notification ---------- */
@@ -1215,6 +1335,7 @@
         var latest = await api("/api/state");
         if (latest && (latest.version !== dbState.version || latest.updatedAt !== dbState.updatedAt)) {
           applyState(latest);
+          applyFocusFromState(dbState.activeFocus);
           render();
         }
         setSyncPill(true);
@@ -1223,16 +1344,119 @@
       }
     }
 
-    setInterval(pullLatest, 10000);
+    var tickCount = 0;
+    setInterval(function () {
+      tickCount++;
+      if (focus.running || tickCount % 2 === 0) pullLatest();
+    }, 4500);
     window.addEventListener("focus", pullLatest);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) pullLatest();
     });
   }
 
-  async function boot() {
-    setupPwa();
+  /* ---------- Auth Gate & Mobile Zoom Prevention ---------- */
+  function disableMobileZoom() {
+    ["gesturestart", "gesturechange", "gestureend"].forEach(function (ev) {
+      document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false });
+    });
+    var lastTouchEnd = 0;
+    document.addEventListener("touchend", function (e) {
+      var now = Date.now();
+      if (now - lastTouchEnd <= 280) e.preventDefault();
+      lastTouchEnd = now;
+    }, { passive: false });
+  }
 
+  function showLockGate() {
+    var gate = document.getElementById("auth-gate");
+    document.querySelectorAll(".topbar, #app, .mobile-tabs").forEach(function (el) { el.classList.add("is-locked"); });
+    if (gate) gate.hidden = false;
+    var inp = document.getElementById("auth-password");
+    if (inp) { inp.value = ""; setTimeout(function () { inp.focus(); }, 60); }
+  }
+
+  function unlockShell(authEnabled) {
+    var gate = document.getElementById("auth-gate");
+    if (gate) gate.hidden = true;
+    document.querySelectorAll(".topbar, #app, .mobile-tabs").forEach(function (el) { el.classList.remove("is-locked"); });
+    var lockBtn = document.getElementById("lock-app-btn");
+    if (lockBtn) lockBtn.hidden = !authEnabled;
+  }
+
+  function setupAuthGate(onUnlocked) {
+    var form = document.getElementById("auth-form");
+    var inp = document.getElementById("auth-password");
+    var errEl = document.getElementById("auth-error");
+    var visBtn = document.getElementById("auth-toggle-vis");
+    var lockBtn = document.getElementById("lock-app-btn");
+
+    if (visBtn && inp) {
+      visBtn.addEventListener("click", function () {
+        var show = inp.type === "password";
+        inp.type = show ? "text" : "password";
+        visBtn.textContent = show ? "Hide" : "Show";
+      });
+    }
+    if (form && inp) {
+      form.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        if (errEl) errEl.textContent = "";
+        try {
+          var res = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ password: inp.value })
+          });
+          var data = await res.json();
+          if (!res.ok || !data.ok) {
+            if (errEl) errEl.textContent = data.error || "Incorrect password";
+            return;
+          }
+          if (data.token) setToken(data.token);
+          if (window.__puff) window.__puff(window.innerWidth * 0.5, window.innerHeight * 0.5);
+          unlockShell(true);
+          onUnlocked();
+        } catch (err) {
+          if (errEl) errEl.textContent = "Network error — try again";
+        }
+      });
+    }
+    if (lockBtn) {
+      lockBtn.addEventListener("click", async function () {
+        setToken("");
+        try { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); } catch (e) {}
+        showLockGate();
+      });
+    }
+  }
+
+  async function boot() {
+    disableMobileZoom();
+    setupPwa();
+    setupAuthGate(loadWorkspace);
+
+    try {
+      var auth = await api("/api/auth/status");
+      if (auth.authEnabled && !auth.authenticated) {
+        showLockGate();
+        return;
+      }
+      unlockShell(auth.authEnabled);
+      loadWorkspace();
+    } catch (e) {
+      // Offline fallback if already unlocked previously
+      if (getToken() || localStorage.getItem(LS_SYLLABUS)) {
+        unlockShell(false);
+        loadWorkspace();
+      } else {
+        showLockGate();
+      }
+    }
+  }
+
+  async function loadWorkspace() {
     // Instant zero-blank render from bundled syllabus + localStorage before network finishes
     if (window.__SYLLABUS__) {
       hydrateCurriculum(window.__SYLLABUS__);
@@ -1245,6 +1469,7 @@
           dbState.done = JSON.parse(localLegacy) || {};
         }
       } catch (e) {}
+      applyFocusFromState(dbState.activeFocus);
       ensureInitializedUi();
     }
 
@@ -1255,6 +1480,7 @@
       ui.dbEngine = bootData.db || "unknown";
       ui.persistent = Boolean(bootData.persistent);
       applyState(bootData.state);
+      applyFocusFromState(dbState.activeFocus);
 
       try {
         var backupRaw = localStorage.getItem(LS_BACKUP);

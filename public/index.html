@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#050507">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -26,7 +26,23 @@
 </div>
 <div class="ambient-vignette" aria-hidden="true"></div>
 
-<header class="topbar">
+<section class="auth-gate" id="auth-gate" hidden aria-modal="true" role="dialog" aria-labelledby="auth-title">
+  <div class="auth-card">
+    <div class="auth-badge">FT</div>
+    <h1 id="auth-title">Finals Tracker</h1>
+    <p class="auth-sub">Enter your password to unlock your study workspace.</p>
+    <form class="auth-form" id="auth-form">
+      <div class="auth-input-wrap">
+        <input class="input" type="password" id="auth-password" placeholder="Enter password..." autocomplete="current-password" required>
+        <button type="button" class="btn sm" id="auth-toggle-vis" aria-label="Show password">Show</button>
+      </div>
+      <div class="auth-err" id="auth-error" role="alert"></div>
+      <button type="submit" class="btn primary auth-submit" id="auth-submit-btn">Unlock Workspace</button>
+    </form>
+  </div>
+</section>
+
+<header class="topbar is-locked">
   <div class="topbar-inner">
     <a class="brand-link" href="#today">
       <span class="brand-mark">FT</span>
@@ -50,6 +66,7 @@
         <span id="topbar-timer-label">Focus Mode</span>
       </button>
       <button type="button" class="tool-btn" id="open-summary-btn">EOD Summary</button>
+      <button type="button" class="tool-btn" id="lock-app-btn" title="Lock workspace" hidden>Lock</button>
       <div class="sync-pill" id="sync-status" title="Database sync status">
         <span class="sync-dot"></span>
         <span>SQLite</span>
@@ -58,12 +75,12 @@
   </div>
 </header>
 
-<div id="app">
+<div id="app" class="is-locked">
   <section class="hero-header" id="top"></section>
   <main id="view"><div class="panel"><p class="label">Loading Finals Tracker...</p></div></main>
 </div>
 
-<nav class="mobile-tabs" aria-label="Sections">
+<nav class="mobile-tabs is-locked" aria-label="Sections">
   <div>
     <a href="#today" data-r="today">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>

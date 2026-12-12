@@ -10,6 +10,18 @@ try {
   DatabaseSync = null;
 }
 
+function defaultFocus() {
+  return {
+    running: false,
+    mode: "pomo25",
+    subject: "DS",
+    taskNote: "",
+    startedAt: null,
+    accumulatedSec: 0,
+    durationSec: 25 * 60
+  };
+}
+
 function emptyStore() {
   return {
     version: 0,
@@ -21,6 +33,7 @@ function emptyStore() {
     nextTaskId: 1,
     sessions: [],
     nextSessionId: 1,
+    activeFocus: defaultFocus(),
     settings: { email: "", notifyTime: "21:30", notifyEnabled: false }
   };
 }
@@ -42,6 +55,7 @@ function formatState(store) {
     customPlans: { ...(store.customPlans || {}) },
     customTasks: (store.customTasks || []).map((t) => ({ ...t })),
     sessions: (store.sessions || []).slice(0, 120),
+    activeFocus: { ...defaultFocus(), ...(store.activeFocus || {}) },
     settings: { email: "", notifyTime: "21:30", notifyEnabled: false, ...(store.settings || {}) },
     focusStats: { totalMinutes, minutesBySubject, minutesByDay }
   };
@@ -151,7 +165,22 @@ function applyStoreOps(getStore, saveStore, engineName) {
           completedAt: new Date().toISOString()
         };
         store.sessions.unshift(sess);
+        store.activeFocus = defaultFocus();
         return sess;
+      });
+    },
+    async setActiveFocus(patch) {
+      return mutate((store) => {
+        if (!patch) {
+          store.activeFocus = defaultFocus();
+        } else {
+          store.activeFocus = {
+            ...defaultFocus(),
+            ...(store.activeFocus || {}),
+            ...patch
+          };
+        }
+        return { ...store.activeFocus };
       });
     },
     async saveSettings(patch) {
@@ -329,6 +358,10 @@ function createDatabase(dbPath) {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS active_focus (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        state_json TEXT NOT NULL
+      );
     `);
   } catch {
     return createJsonDatabase(dbPath.replace(/\.db$/i, ".json"));
@@ -377,6 +410,11 @@ function createDatabase(dbPath) {
     INSERT INTO user_settings (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `);
+  const stmtGetFocus = db.prepare(`SELECT state_json FROM active_focus WHERE id = 1`);
+  const stmtUpsertFocus = db.prepare(`
+    INSERT INTO active_focus (id, state_json) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json
+  `);
 
   let localVersion = 1;
   let localUpdatedAt = new Date().toISOString();
@@ -417,10 +455,16 @@ function createDatabase(dbPath) {
       else settings[row.key] = row.value;
     }
 
+    let activeFocus = defaultFocus();
+    const fRow = stmtGetFocus.get();
+    if (fRow && fRow.state_json) {
+      try { activeFocus = { ...activeFocus, ...JSON.parse(fRow.state_json) }; } catch {}
+    }
+
     return {
       version: localVersion,
       updatedAt: localUpdatedAt,
-      done, notes, customPlans, customTasks, sessions, settings,
+      done, notes, customPlans, customTasks, sessions, activeFocus, settings,
       focusStats: { totalMinutes, minutesBySubject, minutesByDay }
     };
   }
@@ -501,8 +545,21 @@ function createDatabase(dbPath) {
     const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
     const note = String(taskNote || "").trim().slice(0, 160);
     const info = stmtInsertSession.run(subject, mins, Number(dayIdx) || 0, note, new Date().toISOString());
+    stmtUpsertFocus.run(JSON.stringify(defaultFocus()));
     touch();
     return { id: info.lastInsertRowid, subject, durationMin: mins, dayIdx: Number(dayIdx) || 0, taskNote: note };
+  }
+
+  function setActiveFocus(patch) {
+    let cur = defaultFocus();
+    const row = stmtGetFocus.get();
+    if (row && row.state_json) {
+      try { cur = { ...cur, ...JSON.parse(row.state_json) }; } catch {}
+    }
+    const next = patch ? { ...cur, ...patch } : defaultFocus();
+    stmtUpsertFocus.run(JSON.stringify(next));
+    touch();
+    return next;
   }
 
   function saveSettings(patch) {
@@ -554,7 +611,7 @@ function createDatabase(dbPath) {
     engine: process.env.VERCEL ? "ephemeral-tmp" : "sqlite",
     persistent: !process.env.VERCEL,
     getState, setProgressBatch, importProgressMap, saveNote, saveDayPlan, resetDayPlan,
-    addTask, updateTask, deleteTask, addSession, saveSettings, restoreSnapshot,
+    addTask, updateTask, deleteTask, addSession, setActiveFocus, saveSettings, restoreSnapshot,
     close: () => db.close()
   };
 }
