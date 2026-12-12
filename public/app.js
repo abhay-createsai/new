@@ -30,7 +30,10 @@
     calFilter: "ALL",
     todayFilter: "all", // all | left | done
     editingPlan: false,
-    online: true
+    online: true,
+    persistent: false,
+    dbEngine: "unknown",
+    mutating: false
   };
 
   /* ---------- Helpers ---------- */
@@ -96,12 +99,23 @@
     showToast._t = setTimeout(function () { el.classList.remove("show"); }, 2400);
   }
 
-  function setSyncPill(ok) {
+  function setSyncPill(ok, engine, persistent) {
     ui.online = ok;
+    if (engine) ui.dbEngine = engine;
+    if (typeof persistent === "boolean") ui.persistent = persistent;
     var el = document.getElementById("sync-status");
     if (!el) return;
-    el.classList.toggle("offline", !ok);
-    el.innerHTML = '<span class="sync-dot"></span><span>' + (ok ? "SQLite Synced" : "Offline") + "</span>";
+    var warn = !ok || !ui.persistent;
+    el.classList.toggle("offline", warn);
+    var label = !ok
+      ? "Offline"
+      : (ui.dbEngine === "cloud-redis"
+        ? "Cloud Synced"
+        : (ui.persistent ? "SQLite Synced" : "Setup Cloud Sync"));
+    el.title = ui.persistent
+      ? "Synced across devices"
+      : "Connect Upstash Redis in Vercel Storage for cross-device sync";
+    el.innerHTML = '<span class="sync-dot"></span><span>' + label + "</span>";
   }
 
   /* ---------- API Calls ---------- */
@@ -139,6 +153,7 @@
   }
 
   async function toggleProgress(keys, done) {
+    ui.mutating = true;
     keys.forEach(function (k) {
       if (done) dbState.done[k] = true;
       else delete dbState.done[k];
@@ -150,6 +165,8 @@
       setSyncPill(true);
     } catch (e) {
       setSyncPill(false);
+    } finally {
+      ui.mutating = false;
     }
   }
 
@@ -1188,6 +1205,31 @@
     render();
   }
 
+  function startLiveSync() {
+    if (startLiveSync._started) return;
+    startLiveSync._started = true;
+
+    async function pullLatest() {
+      if (ui.mutating || document.hidden) return;
+      try {
+        var latest = await api("/api/state");
+        if (latest && (latest.version !== dbState.version || latest.updatedAt !== dbState.updatedAt)) {
+          applyState(latest);
+          render();
+        }
+        setSyncPill(true);
+      } catch (e) {
+        setSyncPill(false);
+      }
+    }
+
+    setInterval(pullLatest, 10000);
+    window.addEventListener("focus", pullLatest);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) pullLatest();
+    });
+  }
+
   async function boot() {
     setupPwa();
 
@@ -1210,18 +1252,21 @@
       var bootData = await api("/api/bootstrap");
       hydrateCurriculum(bootData.syllabus);
       try { localStorage.setItem(LS_SYLLABUS, JSON.stringify(syllabus)); } catch (e) {}
+      ui.dbEngine = bootData.db || "unknown";
+      ui.persistent = Boolean(bootData.persistent);
       applyState(bootData.state);
 
       try {
         var backupRaw = localStorage.getItem(LS_BACKUP);
         var legacy = localStorage.getItem(LS_LEGACY);
-        if (isStateEmpty(dbState) && backupRaw) {
+        var cloudEmpty = (!dbState.version || dbState.version === 0) && isStateEmpty(dbState);
+        if (cloudEmpty && backupRaw) {
           var snap = JSON.parse(backupRaw);
           if (!isStateEmpty(snap)) {
             var restored = await api("/api/state/restore", { method: "POST", body: JSON.stringify(snap) });
             applyState(restored.state);
           }
-        } else if (legacy && Object.keys(dbState.done || {}).length === 0) {
+        } else if (cloudEmpty && legacy) {
           var parsed = JSON.parse(legacy);
           if (parsed && Object.keys(parsed).length) {
             var imported = await api("/api/progress/import", { method: "POST", body: JSON.stringify({ done: parsed }) });
@@ -1230,8 +1275,9 @@
         }
       } catch (e) {}
 
-      setSyncPill(true);
+      setSyncPill(true, bootData.db, bootData.persistent);
       ensureInitializedUi();
+      startLiveSync();
     } catch (err) {
       setSyncPill(false);
       if (syllabus) return;

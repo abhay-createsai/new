@@ -78,7 +78,7 @@ function createAppHandler(options = {}) {
     : path.join(__dirname, "data", "finals.db");
   const dbPath = options.dbPath || process.env.DB_PATH || defaultDbPath;
   const publicDir = options.publicDir || path.join(__dirname, "public");
-  const db = createDatabase(dbPath);
+  const db = options.db || createDatabase(dbPath);
 
   const handler = async (req, res) => {
     const url = new URL(req.url || "/", "http://localhost");
@@ -87,35 +87,45 @@ function createAppHandler(options = {}) {
 
     try {
       if (pathname === "/api/health" && method === "GET") {
-        return sendJson(res, 200, { ok: true, db: db.engine || "sqlite", time: new Date().toISOString() });
+        return sendJson(res, 200, {
+          ok: true,
+          db: db.engine || "sqlite",
+          persistent: Boolean(db.persistent),
+          time: new Date().toISOString()
+        });
       }
 
       if (pathname === "/api/bootstrap" && method === "GET") {
-        return sendJson(res, 200, { syllabus, state: db.getState() });
+        return sendJson(res, 200, {
+          syllabus,
+          db: db.engine || "sqlite",
+          persistent: Boolean(db.persistent),
+          state: await db.getState()
+        });
       }
 
       if (pathname === "/api/state" && method === "GET") {
-        return sendJson(res, 200, db.getState());
+        return sendJson(res, 200, await db.getState());
       }
 
       if (pathname === "/api/progress" && method === "POST") {
         const body = await readJsonBody(req);
         const keys = Array.isArray(body.keys) ? body.keys : (typeof body.key === "string" ? [body.key] : []);
         if (!keys.length) return sendJson(res, 400, { error: "key or keys required" });
-        db.setProgressBatch(keys, Boolean(body.done));
-        return sendJson(res, 200, { ok: true, state: db.getState() });
+        await db.setProgressBatch(keys, Boolean(body.done));
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 
       if (pathname === "/api/progress/import" && method === "POST") {
         const body = await readJsonBody(req);
-        const imported = db.importProgressMap(body.done);
-        return sendJson(res, 200, { ok: true, imported, state: db.getState() });
+        const imported = await db.importProgressMap(body.done);
+        return sendJson(res, 200, { ok: true, imported, state: await db.getState() });
       }
 
       if (pathname === "/api/state/restore" && method === "POST") {
         const body = await readJsonBody(req);
-        db.restoreSnapshot(body);
-        return sendJson(res, 200, { ok: true, state: db.getState() });
+        await db.restoreSnapshot(body);
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 
       if (pathname.startsWith("/api/plan/") && (method === "PUT" || method === "DELETE")) {
@@ -124,14 +134,14 @@ function createAppHandler(options = {}) {
           return sendJson(res, 400, { error: "Invalid day index" });
         }
         if (method === "DELETE") {
-          db.resetDayPlan(dayIdx);
-          return sendJson(res, 200, { ok: true, state: db.getState() });
+          await db.resetDayPlan(dayIdx);
+          return sendJson(res, 200, { ok: true, state: await db.getState() });
         }
         const body = await readJsonBody(req);
         const clean = sanitizePlanItems(body.items);
         if (!clean) return sendJson(res, 400, { error: "items array is required" });
-        db.saveDayPlan(dayIdx, clean);
-        return sendJson(res, 200, { ok: true, state: db.getState() });
+        await db.saveDayPlan(dayIdx, clean);
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 
       if (pathname.startsWith("/api/notes/") && method === "PUT") {
@@ -140,8 +150,8 @@ function createAppHandler(options = {}) {
           return sendJson(res, 400, { error: "Invalid day index" });
         }
         const body = await readJsonBody(req);
-        const saved = db.saveNote(dayIdx, body.note || "");
-        return sendJson(res, 200, { ok: true, dayIdx, note: saved, state: db.getState() });
+        const saved = await db.saveNote(dayIdx, body.note || "");
+        return sendJson(res, 200, { ok: true, dayIdx, note: saved, state: await db.getState() });
       }
 
       if (pathname === "/api/tasks" && method === "POST") {
@@ -154,8 +164,8 @@ function createAppHandler(options = {}) {
         }
         if (!syllabus.SUBJ[subject]) return sendJson(res, 400, { error: "Invalid subject" });
         if (!title) return sendJson(res, 400, { error: "Task title is required" });
-        const task = db.addTask(dayIdx, subject, title);
-        return sendJson(res, 201, { ok: true, task, state: db.getState() });
+        const task = await db.addTask(dayIdx, subject, title);
+        return sendJson(res, 201, { ok: true, task, state: await db.getState() });
       }
 
       if (pathname.startsWith("/api/tasks/") && (method === "PATCH" || method === "DELETE")) {
@@ -164,13 +174,13 @@ function createAppHandler(options = {}) {
         if (method === "PATCH") {
           const body = await readJsonBody(req);
           if (body.subject && !syllabus.SUBJ[body.subject]) return sendJson(res, 400, { error: "Invalid subject" });
-          const task = db.updateTask(id, body);
+          const task = await db.updateTask(id, body);
           if (!task) return sendJson(res, 404, { error: "Task not found" });
-          return sendJson(res, 200, { ok: true, task, state: db.getState() });
+          return sendJson(res, 200, { ok: true, task, state: await db.getState() });
         }
-        const deleted = db.deleteTask(id);
+        const deleted = await db.deleteTask(id);
         if (!deleted) return sendJson(res, 404, { error: "Task not found" });
-        return sendJson(res, 200, { ok: true, state: db.getState() });
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 
       if (pathname === "/api/sessions" && method === "POST") {
@@ -178,14 +188,14 @@ function createAppHandler(options = {}) {
         const subject = String(body.subject || "DS");
         if (!syllabus.SUBJ[subject]) return sendJson(res, 400, { error: "Invalid subject" });
         const dayIdx = Number.isInteger(Number(body.dayIdx)) ? Number(body.dayIdx) : 0;
-        const session = db.addSession(subject, body.durationMin || 25, dayIdx, body.taskNote || "");
-        return sendJson(res, 201, { ok: true, session, state: db.getState() });
+        const session = await db.addSession(subject, body.durationMin || 25, dayIdx, body.taskNote || "");
+        return sendJson(res, 201, { ok: true, session, state: await db.getState() });
       }
 
       if (pathname === "/api/settings" && method === "PUT") {
         const body = await readJsonBody(req);
-        db.saveSettings(body);
-        return sendJson(res, 200, { ok: true, state: db.getState() });
+        await db.saveSettings(body);
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 
       if (pathname.startsWith("/api/")) {

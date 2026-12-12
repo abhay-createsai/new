@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createAppServer } = require("../app-server");
-const { createJsonDatabase } = require("../db");
+const { createJsonDatabase, createRedisDatabase } = require("../db");
 
 test("Full-stack API CRUD, editable plan, focus sessions, settings, and unit short names", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "finals-tracker-test-"));
@@ -110,12 +110,40 @@ test("Full-stack API CRUD, editable plan, focus sessions, settings, and unit sho
     assert.equal(restoreRes.state.notes["1"], "Restored note");
     assert.equal(restoreRes.state.customPlans["1"][0].u, 1);
 
-    // 6c. Vercel serverless adapter export check + JSON fallback engine check
+    // 6c. Vercel serverless adapter export check + JSON fallback + Cloud Redis REST mock check
     const vercelHandler = require("../api/index.js");
     assert.equal(typeof vercelHandler, "function");
     const jsonDb = createJsonDatabase(path.join(tmpDir, "fallback.json"));
-    jsonDb.setProgressBatch(["DS.1.0"], true);
-    assert.equal(jsonDb.getState().done["DS.1.0"], true);
+    await jsonDb.setProgressBatch(["DS.1.0"], true);
+    assert.equal((await jsonDb.getState()).done["DS.1.0"], true);
+
+    // Mock Upstash Redis REST server
+    const http = require("node:http");
+    const kvMem = {};
+    const redisMock = http.createServer((req, res) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const [cmd, key, val] = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        let result = null;
+        if (cmd === "GET") result = kvMem[key] || null;
+        else if (cmd === "SET") { kvMem[key] = val; result = "OK"; }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ result }));
+      });
+    });
+    await new Promise((resolve) => redisMock.listen(0, "127.0.0.1", resolve));
+    try {
+      const rPort = redisMock.address().port;
+      const cloudDb = createRedisDatabase(`http://127.0.0.1:${rPort}`, "test-token", "test:key");
+      assert.equal(cloudDb.persistent, true);
+      await cloudDb.setProgressBatch(["DSA.3.2"], true);
+      const st = await cloudDb.getState();
+      assert.equal(st.done["DSA.3.2"], true);
+      assert.equal(st.version, 1);
+    } finally {
+      await new Promise((resolve) => redisMock.close(resolve));
+    }
 
     // 7. Serve index.html with Calendar as 2nd nav item
     const html = await fetch(`${base}/`).then((r) => r.text());

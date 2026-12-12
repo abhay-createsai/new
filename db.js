@@ -10,8 +10,10 @@ try {
   DatabaseSync = null;
 }
 
-function createJsonDatabase(jsonPath) {
-  let store = {
+function emptyStore() {
+  return {
+    version: 0,
+    updatedAt: null,
     done: {},
     notes: {},
     customPlans: {},
@@ -21,192 +23,267 @@ function createJsonDatabase(jsonPath) {
     nextSessionId: 1,
     settings: { email: "", notifyTime: "21:30", notifyEnabled: false }
   };
+}
 
+function formatState(store) {
+  const minutesBySubject = {};
+  const minutesByDay = {};
+  let totalMinutes = 0;
+  for (const s of store.sessions || []) {
+    minutesBySubject[s.subject] = (minutesBySubject[s.subject] || 0) + s.durationMin;
+    minutesByDay[s.dayIdx] = (minutesByDay[s.dayIdx] || 0) + s.durationMin;
+    totalMinutes += s.durationMin;
+  }
+  return {
+    version: store.version || 0,
+    updatedAt: store.updatedAt || null,
+    done: { ...(store.done || {}) },
+    notes: { ...(store.notes || {}) },
+    customPlans: { ...(store.customPlans || {}) },
+    customTasks: (store.customTasks || []).map((t) => ({ ...t })),
+    sessions: (store.sessions || []).slice(0, 120),
+    settings: { email: "", notifyTime: "21:30", notifyEnabled: false, ...(store.settings || {}) },
+    focusStats: { totalMinutes, minutesBySubject, minutesByDay }
+  };
+}
+
+function applyStoreOps(getStore, saveStore, engineName) {
+  async function mutate(fn) {
+    const store = Object.assign(emptyStore(), await getStore());
+    const result = fn(store);
+    store.version = (store.version || 0) + 1;
+    store.updatedAt = new Date().toISOString();
+    await saveStore(store);
+    return result;
+  }
+
+  return {
+    engine: engineName,
+    persistent: engineName === "cloud-redis" || engineName === "sqlite",
+    async getState() {
+      const store = Object.assign(emptyStore(), await getStore());
+      return formatState(store);
+    },
+    async setProgressBatch(keys, isDone) {
+      await mutate((store) => {
+        for (const k of keys) {
+          if (typeof k !== "string" || !k.trim()) continue;
+          if (isDone) store.done[k] = true;
+          else delete store.done[k];
+        }
+      });
+    },
+    async importProgressMap(doneMap) {
+      if (!doneMap || typeof doneMap !== "object") return 0;
+      return mutate((store) => {
+        let count = 0;
+        for (const k of Object.keys(doneMap)) {
+          if (doneMap[k]) {
+            store.done[k] = true;
+            count++;
+          }
+        }
+        return count;
+      });
+    },
+    async saveNote(dayIdx, note) {
+      return mutate((store) => {
+        const trimmed = String(note || "").trim();
+        if (!trimmed) delete store.notes[dayIdx];
+        else store.notes[dayIdx] = trimmed;
+        return trimmed;
+      });
+    },
+    async saveDayPlan(dayIdx, items) {
+      return mutate((store) => {
+        store.customPlans[dayIdx] = items;
+        return items;
+      });
+    },
+    async resetDayPlan(dayIdx) {
+      await mutate((store) => {
+        delete store.customPlans[dayIdx];
+      });
+    },
+    async addTask(dayIdx, subject, title) {
+      const cleanTitle = String(title || "").trim();
+      if (!cleanTitle) return null;
+      return mutate((store) => {
+        const task = {
+          id: store.nextTaskId++,
+          dayIdx,
+          subject,
+          title: cleanTitle,
+          done: false,
+          createdAt: new Date().toISOString()
+        };
+        store.customTasks.push(task);
+        return { ...task };
+      });
+    },
+    async updateTask(id, patch) {
+      return mutate((store) => {
+        const t = store.customTasks.find((x) => x.id === id);
+        if (!t) return null;
+        if (typeof patch.done === "boolean") t.done = patch.done;
+        if (typeof patch.title === "string" && patch.title.trim()) t.title = patch.title.trim();
+        if (typeof patch.subject === "string" && patch.subject.trim()) t.subject = patch.subject.trim();
+        return { ...t };
+      });
+    },
+    async deleteTask(id) {
+      return mutate((store) => {
+        const before = store.customTasks.length;
+        store.customTasks = store.customTasks.filter((x) => x.id !== id);
+        return store.customTasks.length !== before;
+      });
+    },
+    async addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
+      const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
+      const note = String(taskNote || "").trim().slice(0, 160);
+      return mutate((store) => {
+        const sess = {
+          id: store.nextSessionId++,
+          subject,
+          durationMin: mins,
+          dayIdx: Number(dayIdx) || 0,
+          taskNote: note,
+          completedAt: new Date().toISOString()
+        };
+        store.sessions.unshift(sess);
+        return sess;
+      });
+    },
+    async saveSettings(patch) {
+      await mutate((store) => {
+        if (typeof patch.email === "string") store.settings.email = patch.email.trim();
+        if (typeof patch.notifyTime === "string") store.settings.notifyTime = patch.notifyTime.trim();
+        if (typeof patch.notifyEnabled === "boolean") store.settings.notifyEnabled = patch.notifyEnabled;
+      });
+    },
+    async restoreSnapshot(snap) {
+      if (!snap || typeof snap !== "object") return false;
+      return mutate((store) => {
+        if (snap.done && typeof snap.done === "object") {
+          for (const k of Object.keys(snap.done)) {
+            if (snap.done[k]) store.done[k] = true;
+          }
+        }
+        if (snap.notes && typeof snap.notes === "object") {
+          for (const k of Object.keys(snap.notes)) {
+            if (snap.notes[k]) store.notes[Number(k)] = String(snap.notes[k]);
+          }
+        }
+        if (snap.customPlans && typeof snap.customPlans === "object") {
+          for (const k of Object.keys(snap.customPlans)) {
+            if (Array.isArray(snap.customPlans[k])) store.customPlans[Number(k)] = snap.customPlans[k];
+          }
+        }
+        if (Array.isArray(snap.customTasks)) {
+          for (const t of snap.customTasks) {
+            if (t && t.title) {
+              store.customTasks.push({
+                id: store.nextTaskId++,
+                dayIdx: Number(t.dayIdx) || 0,
+                subject: String(t.subject || "DS"),
+                title: String(t.title),
+                done: Boolean(t.done),
+                createdAt: t.createdAt || new Date().toISOString()
+              });
+            }
+          }
+        }
+        if (Array.isArray(snap.sessions)) {
+          for (const s of snap.sessions.slice().reverse()) {
+            if (s && s.subject && s.durationMin) {
+              store.sessions.unshift({
+                id: store.nextSessionId++,
+                subject: String(s.subject),
+                durationMin: Math.max(1, Number(s.durationMin)),
+                dayIdx: Number(s.dayIdx) || 0,
+                taskNote: String(s.taskNote || ""),
+                completedAt: s.completedAt || new Date().toISOString()
+              });
+            }
+          }
+        }
+        if (snap.settings && typeof snap.settings === "object") {
+          Object.assign(store.settings, snap.settings);
+        }
+        return true;
+      });
+    },
+    close: () => {}
+  };
+}
+
+function createRedisDatabase(restUrl, restToken, key = "finals-tracker:v1:state") {
+  const baseUrl = String(restUrl).replace(/\/+$/, "");
+
+  async function redisCmd(args) {
+    const res = await fetch(baseUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${restToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(args)
+    });
+    if (!res.ok) {
+      throw new Error(`Redis HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    return json.result;
+  }
+
+  async function getStore() {
+    const raw = await redisCmd(["GET", key]);
+    if (!raw) return emptyStore();
+    try {
+      return typeof raw === "string" ? JSON.parse(raw) : raw;
+    } catch {
+      return emptyStore();
+    }
+  }
+
+  async function saveStore(store) {
+    await redisCmd(["SET", key, JSON.stringify(store)]);
+  }
+
+  return applyStoreOps(getStore, saveStore, "cloud-redis");
+}
+
+function createJsonDatabase(jsonPath) {
+  let store = emptyStore();
   try {
     if (fs.existsSync(jsonPath)) {
       const parsed = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
-      if (parsed && typeof parsed === "object") {
-        store = Object.assign(store, parsed);
-      }
+      if (parsed && typeof parsed === "object") store = Object.assign(store, parsed);
     }
   } catch {}
 
-  function persist() {
+  function getStore() {
+    return store;
+  }
+
+  function saveStore(next) {
+    store = next;
     try {
       fs.mkdirSync(path.dirname(jsonPath), { recursive: true });
       fs.writeFileSync(jsonPath, JSON.stringify(store), "utf8");
     } catch {}
   }
 
-  function getState() {
-    const minutesBySubject = {};
-    const minutesByDay = {};
-    let totalMinutes = 0;
-    for (const s of store.sessions) {
-      minutesBySubject[s.subject] = (minutesBySubject[s.subject] || 0) + s.durationMin;
-      minutesByDay[s.dayIdx] = (minutesByDay[s.dayIdx] || 0) + s.durationMin;
-      totalMinutes += s.durationMin;
-    }
-    return {
-      done: { ...store.done },
-      notes: { ...store.notes },
-      customPlans: { ...store.customPlans },
-      customTasks: store.customTasks.map((t) => ({ ...t })),
-      sessions: store.sessions.slice(0, 120),
-      settings: { ...store.settings },
-      focusStats: { totalMinutes, minutesBySubject, minutesByDay }
-    };
-  }
-
-  function setProgressBatch(keys, isDone) {
-    for (const k of keys) {
-      if (typeof k !== "string" || !k.trim()) continue;
-      if (isDone) store.done[k] = true;
-      else delete store.done[k];
-    }
-    persist();
-  }
-
-  function importProgressMap(doneMap) {
-    if (!doneMap || typeof doneMap !== "object") return 0;
-    let count = 0;
-    for (const k of Object.keys(doneMap)) {
-      if (doneMap[k]) {
-        store.done[k] = true;
-        count++;
-      }
-    }
-    persist();
-    return count;
-  }
-
-  function saveNote(dayIdx, note) {
-    const trimmed = String(note || "").trim();
-    if (!trimmed) delete store.notes[dayIdx];
-    else store.notes[dayIdx] = trimmed;
-    persist();
-    return trimmed;
-  }
-
-  function saveDayPlan(dayIdx, items) {
-    store.customPlans[dayIdx] = items;
-    persist();
-    return items;
-  }
-
-  function resetDayPlan(dayIdx) {
-    delete store.customPlans[dayIdx];
-    persist();
-  }
-
-  function addTask(dayIdx, subject, title) {
-    const cleanTitle = String(title || "").trim();
-    if (!cleanTitle) return null;
-    const task = {
-      id: store.nextTaskId++,
-      dayIdx,
-      subject,
-      title: cleanTitle,
-      done: false,
-      createdAt: new Date().toISOString()
-    };
-    store.customTasks.push(task);
-    persist();
-    return { ...task };
-  }
-
-  function updateTask(id, patch) {
-    const t = store.customTasks.find((x) => x.id === id);
-    if (!t) return null;
-    if (typeof patch.done === "boolean") t.done = patch.done;
-    if (typeof patch.title === "string" && patch.title.trim()) t.title = patch.title.trim();
-    if (typeof patch.subject === "string" && patch.subject.trim()) t.subject = patch.subject.trim();
-    persist();
-    return { ...t };
-  }
-
-  function deleteTask(id) {
-    const before = store.customTasks.length;
-    store.customTasks = store.customTasks.filter((x) => x.id !== id);
-    if (store.customTasks.length !== before) {
-      persist();
-      return true;
-    }
-    return false;
-  }
-
-  function addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
-    const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
-    const note = String(taskNote || "").trim().slice(0, 160);
-    const sess = {
-      id: store.nextSessionId++,
-      subject,
-      durationMin: mins,
-      dayIdx: Number(dayIdx) || 0,
-      taskNote: note,
-      completedAt: new Date().toISOString()
-    };
-    store.sessions.unshift(sess);
-    persist();
-    return sess;
-  }
-
-  function saveSettings(patch) {
-    if (typeof patch.email === "string") store.settings.email = patch.email.trim();
-    if (typeof patch.notifyTime === "string") store.settings.notifyTime = patch.notifyTime.trim();
-    if (typeof patch.notifyEnabled === "boolean") store.settings.notifyEnabled = patch.notifyEnabled;
-    persist();
-  }
-
-  function restoreSnapshot(snap) {
-    if (!snap || typeof snap !== "object") return false;
-    if (snap.done && typeof snap.done === "object") importProgressMap(snap.done);
-    if (snap.notes && typeof snap.notes === "object") {
-      for (const k of Object.keys(snap.notes)) saveNote(Number(k), snap.notes[k]);
-    }
-    if (snap.customPlans && typeof snap.customPlans === "object") {
-      for (const k of Object.keys(snap.customPlans)) {
-        if (Array.isArray(snap.customPlans[k])) saveDayPlan(Number(k), snap.customPlans[k]);
-      }
-    }
-    if (Array.isArray(snap.customTasks)) {
-      for (const t of snap.customTasks) {
-        if (t && t.title) {
-          const created = addTask(Number(t.dayIdx) || 0, String(t.subject || "DS"), String(t.title));
-          if (created && t.done) updateTask(created.id, { done: true });
-        }
-      }
-    }
-    if (Array.isArray(snap.sessions)) {
-      for (const s of snap.sessions.slice().reverse()) {
-        if (s && s.subject && s.durationMin) {
-          addSession(String(s.subject), Number(s.durationMin), Number(s.dayIdx) || 0, String(s.taskNote || ""));
-        }
-      }
-    }
-    if (snap.settings && typeof snap.settings === "object") saveSettings(snap.settings);
-    return true;
-  }
-
-  return {
-    engine: "json",
-    getState,
-    setProgressBatch,
-    importProgressMap,
-    saveNote,
-    saveDayPlan,
-    resetDayPlan,
-    addTask,
-    updateTask,
-    deleteTask,
-    addSession,
-    saveSettings,
-    restoreSnapshot,
-    close: () => {}
-  };
+  return applyStoreOps(getStore, saveStore, process.env.VERCEL ? "ephemeral-tmp" : "json");
 }
 
 function createDatabase(dbPath) {
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || process.env.REDIS_REST_URL;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || process.env.REDIS_REST_TOKEN;
+  if (redisUrl && redisToken && !dbPath.includes("test")) {
+    return createRedisDatabase(redisUrl, redisToken);
+  }
+
   if (!DatabaseSync) {
     return createJsonDatabase(dbPath.replace(/\.db$/i, ".json"));
   }
@@ -301,6 +378,13 @@ function createDatabase(dbPath) {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `);
 
+  let localVersion = 1;
+  let localUpdatedAt = new Date().toISOString();
+  function touch() {
+    localVersion++;
+    localUpdatedAt = new Date().toISOString();
+  }
+
   function getState() {
     const done = {};
     for (const row of stmtAllProgress.all()) done[row.topic_key] = true;
@@ -334,6 +418,8 @@ function createDatabase(dbPath) {
     }
 
     return {
+      version: localVersion,
+      updatedAt: localUpdatedAt,
       done, notes, customPlans, customTasks, sessions, settings,
       focusStats: { totalMinutes, minutesBySubject, minutesByDay }
     };
@@ -349,6 +435,7 @@ function createDatabase(dbPath) {
         else stmtDeleteProgress.run(k);
       }
       db.exec("COMMIT");
+      touch();
     } catch (err) { db.exec("ROLLBACK"); throw err; }
   }
 
@@ -362,29 +449,33 @@ function createDatabase(dbPath) {
       let count = 0;
       for (const k of keys) { stmtUpsertProgress.run(k, 1, now); count++; }
       db.exec("COMMIT");
+      touch();
       return count;
     } catch (err) { db.exec("ROLLBACK"); throw err; }
   }
 
   function saveNote(dayIdx, note) {
     const trimmed = String(note || "").trim();
-    if (!trimmed) { stmtDeleteNote.run(dayIdx); return ""; }
+    if (!trimmed) { stmtDeleteNote.run(dayIdx); touch(); return ""; }
     stmtUpsertNote.run(dayIdx, trimmed, new Date().toISOString());
+    touch();
     return trimmed;
   }
 
   function saveDayPlan(dayIdx, items) {
     stmtUpsertPlan.run(dayIdx, JSON.stringify(items), new Date().toISOString());
+    touch();
     return items;
   }
 
-  function resetDayPlan(dayIdx) { stmtDeletePlan.run(dayIdx); }
+  function resetDayPlan(dayIdx) { stmtDeletePlan.run(dayIdx); touch(); }
 
   function addTask(dayIdx, subject, title) {
     const cleanTitle = String(title || "").trim();
     if (!cleanTitle) return null;
     const info = stmtInsertTask.run(dayIdx, subject, cleanTitle, new Date().toISOString());
     const row = stmtGetTask.get(info.lastInsertRowid);
+    touch();
     return row ? { ...row, done: Boolean(row.done) } : null;
   }
 
@@ -396,15 +487,21 @@ function createDatabase(dbPath) {
     const subjVal = typeof patch.subject === "string" && patch.subject.trim() ? patch.subject.trim() : null;
     stmtUpdateTask.run(doneVal, titleVal, subjVal, id);
     const updated = stmtGetTask.get(id);
+    touch();
     return updated ? { ...updated, done: Boolean(updated.done) } : null;
   }
 
-  function deleteTask(id) { return stmtDeleteTask.run(id).changes > 0; }
+  function deleteTask(id) {
+    const ok = stmtDeleteTask.run(id).changes > 0;
+    if (ok) touch();
+    return ok;
+  }
 
   function addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
     const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
     const note = String(taskNote || "").trim().slice(0, 160);
     const info = stmtInsertSession.run(subject, mins, Number(dayIdx) || 0, note, new Date().toISOString());
+    touch();
     return { id: info.lastInsertRowid, subject, durationMin: mins, dayIdx: Number(dayIdx) || 0, taskNote: note };
   }
 
@@ -412,6 +509,7 @@ function createDatabase(dbPath) {
     if (typeof patch.email === "string") stmtUpsertSetting.run("email", patch.email.trim());
     if (typeof patch.notifyTime === "string") stmtUpsertSetting.run("notifyTime", patch.notifyTime.trim());
     if (typeof patch.notifyEnabled === "boolean") stmtUpsertSetting.run("notifyEnabled", String(patch.notifyEnabled));
+    touch();
   }
 
   function restoreSnapshot(snap) {
@@ -447,16 +545,18 @@ function createDatabase(dbPath) {
       }
       if (snap.settings && typeof snap.settings === "object") saveSettings(snap.settings);
       db.exec("COMMIT");
+      touch();
       return true;
     } catch (err) { db.exec("ROLLBACK"); throw err; }
   }
 
   return {
-    engine: "sqlite",
+    engine: process.env.VERCEL ? "ephemeral-tmp" : "sqlite",
+    persistent: !process.env.VERCEL,
     getState, setProgressBatch, importProgressMap, saveNote, saveDayPlan, resetDayPlan,
     addTask, updateTask, deleteTask, addSession, saveSettings, restoreSnapshot,
     close: () => db.close()
   };
 }
 
-module.exports = { createDatabase, createJsonDatabase };
+module.exports = { createDatabase, createJsonDatabase, createRedisDatabase };
