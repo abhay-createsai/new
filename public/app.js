@@ -638,7 +638,7 @@
     ORDER.forEach(function (s) {
       h += '<button type="button" class="filter-pill s-' + s + (ui.calFilter === s ? " active" : "") + '" data-act="calfilter" data-s="' + s + '">' + s + '</button>';
     });
-    h += '</div><div class="cal-legend"><span><i class="leg-dot" style="background:var(--accent)"></i>Today</span><span><i class="leg-dot" style="background:var(--c-DE)"></i>Exam Day</span><span><i class="leg-dot" style="background:var(--ok)"></i>Progress</span></div></div>';
+    h += '</div><div class="cal-legend"><span><i class="leg-dot" style="background:var(--accent)"></i>Today</span><span><i class="leg-dot" style="background:var(--c-DE)"></i>Exam Day</span><span><i class="leg-dot" style="background:var(--ok)"></i>Progress</span><a class="btn sm" href="#coverage">Coverage Map →</a></div></div>';
 
     h += '<div class="cal-layout"><div class="cal-months">';
     h += renderCalendarMonth(2026, 11);
@@ -674,7 +674,7 @@
   }
 
   function viewSubjects() {
-    var h = '<div class="stack"><p class="label">Six subjects, ' + overall()[1] + ' syllabus topics</p><div class="grid">';
+    var h = '<div class="stack"><div class="subpage-bar"><p class="label">Six subjects, ' + overall()[1] + ' syllabus topics</p><a class="btn sm" href="#coverage">Coverage Map →</a></div><div class="grid">';
     ORDER.forEach(function (s) {
       var S = SUBJ[s], c = subjCount(s), n = daysBetween(new Date(), examDate(s));
       var when = n < 0 ? "Done" : (n === 0 ? "Today" : "In " + n + " d");
@@ -711,8 +711,86 @@
     return h + '</div>';
   }
 
+  function renderCoverageMatrix() {
+    var realToday = daysBetween(START, new Date());
+    var h = '<section class="panel cov-panel">';
+    h += '<div class="cov-head"><div><h2>Coverage map</h2><p>Each subject across all ' + NDAYS + ' days. Swipe sideways on a phone.</p></div>';
+    h += '<div class="cov-legend"><span><i class="cov-dot done"></i>Completed</span><span><i class="cov-dot exam"></i>Exam</span></div></div>';
+
+    h += '<div class="cov-scroll"><div class="cov-grid" style="grid-template-columns:68px repeat(' + NDAYS + ',minmax(44px,1fr))">';
+    // Header row
+    h += '<div class="cov-corner"></div>';
+    for (var i = 0; i < NDAYS; i++) {
+      var d = dayDate(i);
+      var wd2 = WD[d.getDay()].slice(0, 2);
+      var isNow = i === realToday;
+      h += '<button type="button" class="cov-day-h' + (isNow ? " now" : "") + '" data-act="goday" data-day="' + i + '" title="Open ' + fmt(d) + '"><strong>' + d.getDate() + '</strong><span>' + wd2 + '</span></button>';
+    }
+
+    // Subject rows
+    ORDER.forEach(function (s) {
+      h += '<a class="cov-subj s-' + s + '" href="#s-' + s + '">' + s + '</a>';
+      for (var day = 0; day < NDAYS; day++) {
+        var isExam = examOn(day) === s;
+        if (isExam) {
+          h += '<button type="button" class="cov-cell exam s-' + s + '" data-act="goday" data-day="' + day + '" title="' + esc(SUBJ[s].name) + ' Exam · ' + fmt(dayDate(day)) + '">EXAM</button>';
+          continue;
+        }
+        var items = dayPlan(day).filter(function (it) { return it.s === s; });
+        if (!items.length) {
+          h += '<span class="cov-cell empty" aria-hidden="true"></span>';
+          continue;
+        }
+        var units = items.filter(function (it) { return it.k === "unit"; });
+        var label = "";
+        var allDone = true;
+        var tips = [];
+        if (units.length) {
+          label = "U" + units.map(function (u) { return u.u; }).join("·");
+          units.forEach(function (u) {
+            var uObj = unitOf(s, u.u);
+            if (uObj) {
+              tips.push("U" + u.u + " · " + (uObj.short || uObj.title));
+              var uc = unitCount(s, uObj);
+              if (uc[0] !== uc[1]) allDone = false;
+            }
+          });
+        } else if (items.some(function (it) { return it.k === "pyq"; })) {
+          label = "PYQ";
+          tips.push(s + " Past-Year Questions");
+          allDone = items.every(function (it) { return isDone(itemKey(day, it)); });
+        } else {
+          label = "FULL";
+          tips.push(s + " Full Revision");
+          allDone = items.every(function (it) { return isDone(itemKey(day, it)); });
+        }
+        h += '<button type="button" class="cov-cell active s-' + s + (allDone ? " done" : "") + '" data-act="goday" data-day="' + day + '" title="' + esc(fmt(dayDate(day)) + " · " + tips.join(", ")) + '">' + esc(label) + '</button>';
+      }
+    });
+
+    h += '</div></div></section>';
+    return h;
+  }
+
+  function viewCoverage() {
+    var h = '<div class="stack">';
+    h += '<div class="subpage-bar"><a class="back" href="#plan">← Back to Schedule</a><div class="seg-pills"><a class="seg-pill" href="#plan" style="text-decoration:none">Roadmap</a><a class="seg-pill active" href="#coverage" style="text-decoration:none">Coverage Map</a></div></div>';
+    h += renderCoverageMatrix();
+    h += '<div class="grid">';
+    ORDER.forEach(function (s) {
+      var c = subjCount(s), n = daysBetween(new Date(), examDate(s));
+      var when = n < 0 ? "Done" : (n === 0 ? "Today" : "In " + n + " d");
+      h += '<a class="panel sub s-' + s + '" href="#s-' + s + '"><div class="card-h" style="margin:0"><span class="tag">' + s + '</span><span class="count">' + fmt(examDate(s)) + ' · ' + when + '</span></div><div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px"><strong>' + esc(SUBJ[s].name) + '</strong><span class="count">' + pct(c) + '%</span></div><div class="bar"><i style="width:' + pct(c) + '%"></i></div></a>';
+    });
+    h += '</div></div>';
+    return h;
+  }
+
   function viewPlan() {
-    var h = '<div class="stack"><p class="label">Exam Timetable</p><div class="panel" style="padding-top:6px;padding-bottom:6px">';
+    var h = '<div class="stack">';
+    h += '<div class="subpage-bar"><p class="label">Schedule &amp; Coverage</p><div class="seg-pills"><a class="seg-pill active" href="#plan" style="text-decoration:none">Roadmap</a><a class="seg-pill" href="#coverage" style="text-decoration:none">Coverage Map</a></div></div>';
+    h += renderCoverageMatrix();
+    h += '<p class="label">Exam Timetable</p><div class="panel" style="padding-top:6px;padding-bottom:6px">';
     ORDER.slice().sort(function (a, b) { return examDate(a) - examDate(b); }).forEach(function (s) {
       var n = daysBetween(new Date(), examDate(s));
       h += '<div class="exrow s-' + s + '"><span class="d">' + fmt(examDate(s)) + '</span><span class="n"><b>' + esc(SUBJ[s].name) + '</b><span>' + esc(SUBJ[s].code) + ' · ' + WD[examDate(s).getDay()] + ' · 9:30 AM</span></span><span class="l">' + (n < 0 ? "Done" : (n === 0 ? "Today" : n + " d")) + '</span></div>';
@@ -1131,7 +1209,7 @@
   /* ---------- Routing & Render ---------- */
   function route() {
     var r = (location.hash || "#today").slice(1);
-    if (r === "today" || r === "calendar" || r === "subjects" || r === "plan") return r;
+    if (r === "today" || r === "calendar" || r === "subjects" || r === "plan" || r === "coverage") return r;
     if (r.indexOf("s-") === 0 && SUBJ[r.slice(2)]) return r;
     return "today";
   }
@@ -1155,12 +1233,13 @@
     if (r === "today") v.innerHTML = viewToday();
     else if (r === "calendar") v.innerHTML = viewCalendar();
     else if (r === "subjects") v.innerHTML = viewSubjects();
+    else if (r === "coverage") v.innerHTML = viewCoverage();
     else if (r === "plan") v.innerHTML = viewPlan();
     else v.innerHTML = viewSubject(r.slice(2));
 
     syncEditUnitDropdown();
 
-    var cur = r.indexOf("s-") === 0 ? "subjects" : r;
+    var cur = r.indexOf("s-") === 0 ? "subjects" : (r === "coverage" ? "plan" : r);
     document.querySelectorAll(".desk-nav a, .mobile-tabs a").forEach(function (a) {
       if (a.getAttribute("data-r") === cur) a.setAttribute("aria-current", "page");
       else a.removeAttribute("aria-current");

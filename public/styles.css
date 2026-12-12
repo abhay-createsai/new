@@ -442,6 +442,70 @@ h1,h2,h3,p{margin:0}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chips .tag.x{background:var(--c);color:#050608;border-color:var(--c)}
 
+/* ---------- Coverage Map Matrix ---------- */
+.subpage-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cov-panel{display:flex;flex-direction:column;gap:14px}
+.cov-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cov-head h2{font:700 26px/1 var(--body);letter-spacing:-.01em}
+.cov-head p{font-size:13px;color:var(--muted);margin-top:4px}
+.cov-legend{display:flex;gap:14px;font-size:12px;color:var(--muted)}
+.cov-legend span{display:inline-flex;align-items:center;gap:6px}
+.cov-dot{width:9px;height:9px;border-radius:3px;display:inline-block}
+.cov-dot.done{background:var(--ok);box-shadow:0 0 8px rgba(52,211,153,.5)}
+.cov-dot.exam{background:var(--accent)}
+
+.cov-scroll{
+  overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:6px;
+  scrollbar-width:thin;
+}
+.cov-grid{
+  display:grid;gap:5px;align-items:center;min-width:1080px;
+}
+.cov-corner{position:sticky;left:0;z-index:3;height:42px;background:rgba(14,17,24,.96)}
+.cov-day-h{
+  height:42px;border:0;border-radius:8px;cursor:pointer;
+  background:transparent;color:var(--muted);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  transition:background-color .14s ease,color .14s ease;
+}
+.cov-day-h strong{font:700 13px/1 var(--body);color:var(--fg)}
+.cov-day-h span{font:500 10.5px/1 var(--body);color:var(--muted)}
+.cov-day-h:hover{background:rgba(255,255,255,.06)}
+.cov-day-h.now{background:#F4F5F7}
+.cov-day-h.now strong,.cov-day-h.now span{color:#050608;font-weight:700}
+
+.cov-subj{
+  position:sticky;left:0;z-index:2;height:40px;padding-right:10px;
+  display:flex;align-items:center;text-decoration:none;
+  font:700 13px/1 var(--body);color:var(--fg);
+  background:rgba(13,15,22,.96);
+}
+.cov-subj:hover{color:var(--c)}
+
+.cov-cell{
+  height:40px;border-radius:8px;border:1px solid rgba(255,255,255,.05);
+  display:grid;place-items:center;font:700 11px/1 var(--mono);
+  letter-spacing:.02em;
+}
+.cov-cell.empty{background:rgba(255,255,255,.025)}
+.cov-cell.active{
+  cursor:pointer;color:var(--c);
+  background:color-mix(in srgb,var(--c) 14%,rgba(14,16,22,.9));
+  border-color:color-mix(in srgb,var(--c) 40%,transparent);
+  transition:border-color .14s ease,background-color .14s ease;
+}
+.cov-cell.active:hover{
+  background:color-mix(in srgb,var(--c) 24%,rgba(14,16,22,.95));
+  border-color:var(--c);
+}
+.cov-cell.active.done{
+  box-shadow:inset 0 0 0 1px var(--ok),0 0 10px rgba(52,211,153,.22);
+}
+.cov-cell.exam{
+  cursor:pointer;border:0;color:#050608;font-weight:700;font-size:10.5px;
+  background:var(--c);box-shadow:0 4px 14px color-mix(in srgb,var(--c) 35%,transparent);
+}
+
 /* ---------- Modals (Focus Mode & EOD Summary) ---------- */
 .modal-backdrop{
   position:fixed;inset:0;z-index:50;padding:20px;
