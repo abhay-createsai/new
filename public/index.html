@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Finals Tracker · Semester III</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<canvas id="smoke" aria-hidden="true"></canvas>
+<div class="ambient-vignette" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand-link" href="#today">
+      <span class="brand-mark">FT</span>
+      <span class="brand-copy">
+        <strong>Finals Tracker</strong>
+        <small>Sem III · 12 Dec – 2 Jan</small>
+      </span>
+    </a>
+
+    <nav class="desk-nav" aria-label="Primary navigation">
+      <a href="#today" data-r="today">Today</a>
+      <a href="#calendar" data-r="calendar">Calendar</a>
+      <a href="#subjects" data-r="subjects">Subjects</a>
+      <a href="#plan" data-r="plan">Schedule</a>
+    </nav>
+
+    <div class="topbar-tools">
+      <button type="button" class="tool-btn focus-launch" id="open-focus-btn">
+        <span class="pulse-dot"></span>
+        <span id="topbar-timer-label">Focus Mode</span>
+      </button>
+      <button type="button" class="tool-btn" id="open-summary-btn">EOD Summary</button>
+      <div class="sync-pill" id="sync-status" title="Database sync status">
+        <span class="sync-dot"></span>
+        <span>SQLite</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div id="app">
+  <section class="hero-header" id="top"></section>
+  <main id="view"></main>
+</div>
+
+<nav class="mobile-tabs" aria-label="Sections">
+  <div>
+    <a href="#today" data-r="today">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+      <span>Today</span>
+    </a>
+    <a href="#calendar" data-r="calendar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+      <span>Calendar</span>
+    </a>
+    <a href="#subjects" data-r="subjects">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span>Subjects</span>
+    </a>
+    <a href="#plan" data-r="plan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+      <span>Schedule</span>
+    </a>
+  </div>
+</nav>
+
+<!-- Focus Mode Overlay -->
+<div class="modal-backdrop" id="focus-modal" hidden>
+  <div class="modal-card focus-card" role="dialog" aria-modal="true" aria-labelledby="focus-title">
+    <div class="modal-head">
+      <div>
+        <span class="label">Deep Work Studio</span>
+        <h2 id="focus-title">Focus Mode</h2>
+      </div>
+      <button type="button" class="btn" id="close-focus-btn">Close</button>
+    </div>
+
+    <div class="focus-modes" role="group" aria-label="Timer mode">
+      <button type="button" class="mode-pill active" data-fmode="pomo25">25m Sprint</button>
+      <button type="button" class="mode-pill" data-fmode="pomo50">50m Deep</button>
+      <button type="button" class="mode-pill" data-fmode="stopwatch">Stopwatch (Count Up)</button>
+    </div>
+
+    <div class="focus-clock-wrap">
+      <div class="focus-clock" id="focus-clock">25:00</div>
+      <div class="focus-subline" id="focus-subline">Ready to start</div>
+    </div>
+
+    <div class="focus-fields">
+      <label class="field-group">
+        <span class="label">Subject</span>
+        <select class="select" id="focus-subj"></select>
+      </label>
+      <label class="field-group">
+        <span class="label">What are you studying?</span>
+        <input class="input" type="text" id="focus-note" placeholder="e.g. DSA U3 Linked Lists or 2024 PYQs..." maxlength="140">
+      </label>
+    </div>
+
+    <div class="focus-actions">
+      <button type="button" class="btn primary" id="focus-start-btn">Start Session</button>
+      <button type="button" class="btn" id="focus-log-btn">Finish &amp; Log Time</button>
+      <button type="button" class="btn" id="focus-reset-btn">Reset</button>
+    </div>
+
+    <div class="focus-history" id="focus-history"></div>
+  </div>
+</div>
+
+<!-- End-of-Day Summary Modal -->
+<div class="modal-backdrop" id="summary-modal" hidden>
+  <div class="modal-card summary-card" role="dialog" aria-modal="true" aria-labelledby="summary-title">
+    <div class="modal-head">
+      <div>
+        <span class="label" id="summary-date-label">End-of-Day Report</span>
+        <h2 id="summary-title">Daily Study Summary</h2>
+      </div>
+      <button type="button" class="btn" id="close-summary-btn">Close</button>
+    </div>
+
+    <div id="summary-body" class="summary-body"></div>
+
+    <div class="summary-notify-box">
+      <div class="summary-notify-row">
+        <label class="field-group" style="flex:1 1 200px">
+          <span class="label">Your Email (for daily report draft)</span>
+          <input class="input" type="email" id="settings-email" placeholder="you@example.com">
+        </label>
+        <label class="field-group" style="flex:0 0 130px">
+          <span class="label">Daily Reminder</span>
+          <input class="input" type="time" id="settings-time" value="21:30">
+        </label>
+      </div>
+      <div class="foot" style="margin-top:10px">
+        <button type="button" class="btn primary" id="email-summary-btn">Email Summary</button>
+        <button type="button" class="btn" id="download-summary-btn">Download .md Doc</button>
+        <button type="button" class="btn" id="copy-summary-btn">Copy Text</button>
+        <button type="button" class="btn" id="notify-toggle-btn">Enable Reminder Notification</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="/smoke.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
