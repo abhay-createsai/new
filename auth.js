@@ -56,6 +56,9 @@ function parseCookies(header) {
 }
 
 function loadAuthConfig(rootDir) {
+  try {
+    return require("./auth.json") || {};
+  } catch {}
   const cfgPath = path.join(rootDir, "auth.json");
   let cfg = {};
   try {
