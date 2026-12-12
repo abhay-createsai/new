@@ -2,6 +2,7 @@
 
 const http = require("node:http");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { createDatabase } = require("./db");
 const syllabus = require("./syllabus");
@@ -67,12 +68,15 @@ function sanitizePlanItems(items) {
   return clean;
 }
 
-function createAppServer(options = {}) {
-  const dbPath = options.dbPath || process.env.DB_PATH || path.join(__dirname, "data", "finals.db");
+function createAppHandler(options = {}) {
+  const defaultDbPath = process.env.VERCEL
+    ? path.join(os.tmpdir(), "finals.db")
+    : path.join(__dirname, "data", "finals.db");
+  const dbPath = options.dbPath || process.env.DB_PATH || defaultDbPath;
   const publicDir = options.publicDir || path.join(__dirname, "public");
   const db = createDatabase(dbPath);
 
-  const server = http.createServer(async (req, res) => {
+  const handler = async (req, res) => {
     const url = new URL(req.url || "/", "http://localhost");
     const pathname = url.pathname;
     const method = req.method || "GET";
@@ -105,6 +109,12 @@ function createAppServer(options = {}) {
         const body = await readJsonBody(req);
         const imported = db.importProgressMap(body.done);
         return sendJson(res, 200, { ok: true, imported, state: db.getState() });
+      }
+
+      if (pathname === "/api/state/restore" && method === "POST") {
+        const body = await readJsonBody(req);
+        db.restoreSnapshot(body);
+        return sendJson(res, 200, { ok: true, state: db.getState() });
       }
 
       if (pathname.startsWith("/api/plan/") && (method === "PUT" || method === "DELETE")) {
@@ -215,8 +225,14 @@ function createAppServer(options = {}) {
       }
       return sendJson(res, 500, { error: "Internal server error" });
     }
-  });
+  };
 
+  return { handler, db };
+}
+
+function createAppServer(options = {}) {
+  const { handler, db } = createAppHandler(options);
+  const server = http.createServer(handler);
   server.on("close", () => db.close());
   return { server, db };
 }
@@ -230,4 +246,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createAppServer };
+module.exports = { createAppServer, createAppHandler };

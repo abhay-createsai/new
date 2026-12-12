@@ -93,6 +93,26 @@ test("Full-stack API CRUD, editable plan, focus sessions, settings, and unit sho
     assert.equal(setRes.state.settings.email, "student@example.com");
     assert.equal(setRes.state.settings.notifyEnabled, true);
 
+    // 6b. Snapshot restore endpoint (used after Vercel cold starts)
+    const restoreRes = await fetch(`${base}/api/state/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        done: { "DE.1.0": true },
+        notes: { "1": "Restored note" },
+        customPlans: { "1": [{ s: "DE", k: "unit", u: 1 }] },
+        customTasks: [{ dayIdx: 1, subject: "DE", title: "Restored goal", done: true }],
+        sessions: [{ subject: "DE", durationMin: 15, dayIdx: 1, taskNote: "K-maps" }]
+      })
+    }).then((r) => r.json());
+    assert.equal(restoreRes.state.done["DE.1.0"], true);
+    assert.equal(restoreRes.state.notes["1"], "Restored note");
+    assert.equal(restoreRes.state.customPlans["1"][0].u, 1);
+
+    // 6c. Vercel serverless adapter export check
+    const vercelHandler = require("../api/index.js");
+    assert.equal(typeof vercelHandler, "function");
+
     // 7. Serve index.html with Calendar as 2nd nav item
     const html = await fetch(`${base}/`).then((r) => r.text());
     const todayIdx = html.indexOf('href="#today"');

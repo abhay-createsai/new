@@ -244,6 +244,54 @@ function createDatabase(dbPath) {
     if (typeof patch.notifyEnabled === "boolean") stmtUpsertSetting.run("notifyEnabled", String(patch.notifyEnabled));
   }
 
+  function restoreSnapshot(snap) {
+    if (!snap || typeof snap !== "object") return false;
+    db.exec("BEGIN");
+    try {
+      const now = new Date().toISOString();
+      if (snap.done && typeof snap.done === "object") {
+        for (const k of Object.keys(snap.done)) {
+          if (snap.done[k]) stmtUpsertProgress.run(k, 1, now);
+        }
+      }
+      if (snap.notes && typeof snap.notes === "object") {
+        for (const idx of Object.keys(snap.notes)) {
+          if (snap.notes[idx]) stmtUpsertNote.run(Number(idx), String(snap.notes[idx]), now);
+        }
+      }
+      if (snap.customPlans && typeof snap.customPlans === "object") {
+        for (const idx of Object.keys(snap.customPlans)) {
+          if (Array.isArray(snap.customPlans[idx])) {
+            stmtUpsertPlan.run(Number(idx), JSON.stringify(snap.customPlans[idx]), now);
+          }
+        }
+      }
+      if (Array.isArray(snap.customTasks)) {
+        for (const t of snap.customTasks) {
+          if (t && t.title) {
+            const info = stmtInsertTask.run(Number(t.dayIdx) || 0, String(t.subject || "DS"), String(t.title), t.createdAt || now);
+            if (t.done) stmtUpdateTask.run(1, null, null, info.lastInsertRowid);
+          }
+        }
+      }
+      if (Array.isArray(snap.sessions)) {
+        for (const s of snap.sessions.slice().reverse()) {
+          if (s && s.subject && s.durationMin) {
+            stmtInsertSession.run(String(s.subject), Math.max(1, Number(s.durationMin)), Number(s.dayIdx) || 0, String(s.taskNote || ""), s.completedAt || now);
+          }
+        }
+      }
+      if (snap.settings && typeof snap.settings === "object") {
+        saveSettings(snap.settings);
+      }
+      db.exec("COMMIT");
+      return true;
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   return {
     getState,
     setProgressBatch,
@@ -256,6 +304,7 @@ function createDatabase(dbPath) {
     deleteTask,
     addSession,
     saveSettings,
+    restoreSnapshot,
     close: () => db.close()
   };
 }

@@ -5,6 +5,7 @@
   var FULLMON = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var LS_LEGACY = "finals-tracker-done";
+  var LS_BACKUP = "finals-tracker-v2-backup";
 
   var syllabus = null;
   var START = new Date(2026, 11, 12);
@@ -112,7 +113,19 @@
   function applyState(nextState) {
     if (!nextState) return;
     dbState = nextState;
-    try { localStorage.setItem(LS_LEGACY, JSON.stringify(dbState.done || {})); } catch (e) {}
+    try {
+      localStorage.setItem(LS_LEGACY, JSON.stringify(dbState.done || {}));
+      localStorage.setItem(LS_BACKUP, JSON.stringify(dbState));
+    } catch (e) {}
+  }
+
+  function isStateEmpty(s) {
+    if (!s) return true;
+    return Object.keys(s.done || {}).length === 0 &&
+      Object.keys(s.notes || {}).length === 0 &&
+      Object.keys(s.customPlans || {}).length === 0 &&
+      (s.customTasks || []).length === 0 &&
+      (s.sessions || []).length === 0;
   }
 
   async function toggleProgress(keys, done) {
@@ -1130,8 +1143,15 @@
       applyState(bootData.state);
 
       try {
+        var backupRaw = localStorage.getItem(LS_BACKUP);
         var legacy = localStorage.getItem(LS_LEGACY);
-        if (legacy && Object.keys(dbState.done || {}).length === 0) {
+        if (isStateEmpty(dbState) && backupRaw) {
+          var snap = JSON.parse(backupRaw);
+          if (!isStateEmpty(snap)) {
+            var restored = await api("/api/state/restore", { method: "POST", body: JSON.stringify(snap) });
+            applyState(restored.state);
+          }
+        } else if (legacy && Object.keys(dbState.done || {}).length === 0) {
           var parsed = JSON.parse(legacy);
           if (parsed && Object.keys(parsed).length) {
             var imported = await api("/api/progress/import", { method: "POST", body: JSON.stringify({ done: parsed }) });

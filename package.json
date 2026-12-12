@@ -8,6 +8,6 @@
     "test": "node test/api.test.js"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": "22.x"
   }
 }
