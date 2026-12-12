@@ -21,12 +21,13 @@
   --mono:"JetBrains Mono",ui-monospace,monospace;
   color-scheme:dark;
 }
-*{box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{margin:0;min-height:100%}
 body{
   background:var(--bg);color:var(--fg);font:400 14.5px/1.5 var(--body);
   overflow-x:hidden;-webkit-font-smoothing:antialiased;
+  touch-action:manipulation;
 }
 a{color:inherit}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -48,7 +49,8 @@ h1,h2,h3,p{margin:0}
 /* ---------- Topbar ---------- */
 .topbar{
   position:sticky;top:0;z-index:20;
-  background:rgba(7,8,11,.76);
+  padding-top:env(safe-area-inset-top,0px);
+  background:rgba(7,8,11,.78);
   border-bottom:1px solid var(--line);
   backdrop-filter:blur(22px) saturate(120%);
   -webkit-backdrop-filter:blur(22px) saturate(120%);
@@ -477,20 +479,37 @@ h1,h2,h3,p{margin:0}
 }
 @media (max-width:780px){
   .desk-nav,.sync-pill{display:none}
-  .mobile-tabs{display:block}
-  .exam-strip{grid-template-columns:repeat(6,minmax(125px,1fr))}
-  #app{padding-bottom:92px}
-  .toast{bottom:80px}
+  .mobile-tabs{display:block;padding-bottom:max(6px,env(safe-area-inset-bottom,0px))}
+  .mobile-tabs a{min-height:54px;justify-content:center}
+  .exam-strip{grid-template-columns:repeat(6,minmax(125px,1fr));-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}
+  .ex-pill{scroll-snap-align:start}
+  .days{-webkit-overflow-scrolling:touch}
+  #app{padding-bottom:98px}
+  .toast{bottom:86px;left:14px;right:14px;text-align:center}
   .focus-fields,.sum-cols,.sum-stat-grid{grid-template-columns:1fr}
+  .input,.select,.textarea{font-size:16px}
+  .tool-btn{padding:7px 10px;font-size:11.5px}
 }
-@media (max-width:520px){
-  .topbar-inner{padding:10px 14px}
-  #app{padding:16px 14px 92px}
+@media (max-width:640px){
+  .topbar-inner{padding:10px 14px;gap:8px}
+  .brand-mark{width:30px;height:30px;font-size:15px}
+  .brand-copy strong{font-size:15px}
+  #app{padding:14px 12px 96px;gap:14px}
+  .panel{padding:14px 14px;border-radius:12px}
   .cal-grid,.cal-weekdays{gap:4px}
-  .cal-cell{min-height:68px;padding:5px 4px}
+  .cal-cell{min-height:60px;padding:5px 4px;border-radius:7px}
   .cal-today-badge{display:none}
-  .cal-chip{font-size:8.5px;padding:1.5px 3px}
+  .cal-chip{font-size:9px;padding:2px 4px;line-height:1.15}
+  .cal-chip b{margin-right:0;display:block;font-size:9.5px}
+  .cal-chip:not(.ex){font-size:0;padding:2px 4px}
+  .cal-chip:not(.ex) b{font-size:9.5px}
+  .modal-backdrop{padding:0;align-items:end}
+  .modal-card{width:100%;max-height:92dvh;border-radius:18px 18px 0 0;padding:18px 16px max(20px,env(safe-area-inset-bottom,0px))}
   .focus-clock{font-size:48px}
+  .hero h2{font-size:40px}
+  .spot-name{font-size:24px}
+  .cd-box{min-width:42px;padding:6px 5px}
+  .cd-box strong{font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){
   .bar i,.panel,.day,.dayrow,.cal-cell,#view>.stack{transition:none;animation:none}

@@ -1,0 +1,19 @@
+{
+  "name": "Finals Tracker · Semester III",
+  "short_name": "Finals Tracker",
+  "description": "B.Tech Semester III Finals Tracker with Calendar, Focus Mode, EOD Summary, and offline support.",
+  "start_url": "/#today",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#050507",
+  "theme_color": "#050507",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

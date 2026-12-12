@@ -6,6 +6,7 @@
   var WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var LS_LEGACY = "finals-tracker-done";
   var LS_BACKUP = "finals-tracker-v2-backup";
+  var LS_SYLLABUS = "finals-tracker-syllabus-cache";
 
   var syllabus = null;
   var START = new Date(2026, 11, 12);
@@ -1129,11 +1130,40 @@
     window.scrollTo(0, 0);
   });
 
+  /* ---------- PWA Service Worker & Install Prompt ---------- */
+  function setupPwa() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    }
+    var deferredPrompt = null;
+    var installBtn = document.getElementById("install-app-btn");
+    window.addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      deferredPrompt = e;
+      if (installBtn) installBtn.hidden = false;
+    });
+    if (installBtn) {
+      installBtn.addEventListener("click", async function () {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        installBtn.hidden = true;
+      });
+    }
+    window.addEventListener("appinstalled", function () {
+      if (installBtn) installBtn.hidden = true;
+      showToast("Installed Finals Tracker app");
+    });
+  }
+
   /* ---------- Boot ---------- */
   async function boot() {
+    setupPwa();
     try {
       var bootData = await api("/api/bootstrap");
       syllabus = bootData.syllabus;
+      try { localStorage.setItem(LS_SYLLABUS, JSON.stringify(syllabus)); } catch (e) {}
       START = new Date(syllabus.START_DATE[0], syllabus.START_DATE[1], syllabus.START_DATE[2]);
       NDAYS = syllabus.NDAYS;
       SUBJ = syllabus.SUBJ;
@@ -1167,6 +1197,26 @@
       setInterval(updateLiveCountdown, 1000);
     } catch (err) {
       setSyncPill(false);
+      try {
+        var cachedSyl = localStorage.getItem(LS_SYLLABUS);
+        var cachedState = localStorage.getItem(LS_BACKUP);
+        if (cachedSyl) {
+          syllabus = JSON.parse(cachedSyl);
+          START = new Date(syllabus.START_DATE[0], syllabus.START_DATE[1], syllabus.START_DATE[2]);
+          NDAYS = syllabus.NDAYS;
+          SUBJ = syllabus.SUBJ;
+          ORDER = syllabus.ORDER;
+          PLAN = syllabus.PLAN;
+          ui.day = todayIdx();
+          if (cachedState) dbState = JSON.parse(cachedState);
+          setupFocusModal();
+          setupSummaryModal();
+          render();
+          setInterval(updateLiveCountdown, 1000);
+          showToast("Offline mode · loaded cached data");
+          return;
+        }
+      } catch (e) {}
       document.getElementById("view").innerHTML =
         '<div class="panel"><h3>Unable to reach backend API</h3><p style="color:var(--muted);margin-top:6px">Start the server with <code>npm start</code> inside <code>finals-tracker/</code>.</p></div>';
     }

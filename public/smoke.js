@@ -16,8 +16,8 @@
 
   if (!gl) {
     document.body.style.backgroundImage =
-      "radial-gradient(65% 50% at 18% 20%, rgba(124,58,237,.22), transparent 65%)," +
-      "radial-gradient(60% 55% at 82% 75%, rgba(56,189,248,.22), transparent 65%)";
+      "radial-gradient(65% 50% at 18% 20%, rgba(99,102,241,.22), transparent 65%)," +
+      "radial-gradient(60% 55% at 82% 78%, rgba(56,189,248,.22), transparent 65%)";
     return;
   }
 
@@ -49,53 +49,42 @@
     "  return 130.*dot(m,g);",
     "}",
     "float fbm(vec2 p){",
-    "  float v=0.,a=.52;",
-    "  mat2 m=mat2(.80,.60,-.60,.80);",
-    "  for(int i=0;i<4;i++){v+=a*snoise(p);p=m*p*1.95;a*=.48;}",
-    "  return v;",
-    "}",
-    "float ridgeWisp(vec2 p){",
-    "  float v=0.,a=.55;",
+    "  float v=0.,a=.54;",
     "  mat2 m=mat2(.82,.57,-.57,.82);",
-    "  for(int i=0;i<4;i++){",
-    "    float r=1.-abs(snoise(p));",
-    "    v+=a*r*r;",
-    "    p=m*p*2.02;",
-    "    a*=.46;",
-    "  }",
+    "  for(int i=0;i<4;i++){v+=a*snoise(p);p=m*p*1.78;a*=.48;}",
     "  return v;",
     "}",
     "float dither(vec2 co){return fract(sin(dot(co,vec2(12.9898,78.233)))*43758.5453)-.5;}",
     "void main(){",
     "  vec2 uv=gl_FragCoord.xy/uR;",
     "  float asp=uR.x/uR.y;",
-    "  vec2 p=vec2((uv.x-.5)*asp,uv.y-.5)*1.85;",
-    "  float t=uT*.085;",
-    "  vec2 mPos=vec2((uM.x-.5)*asp,uM.y-.5)*1.85;",
+    "  vec2 p=vec2((uv.x-.5)*asp,uv.y-.5)*1.28;",
+    "  float t=uT*.07;",
+    "  vec2 mPos=vec2((uM.x-.5)*asp,uM.y-.5)*1.28;",
     "  float mDist=length(p-mPos);",
-    "  vec2 swirl=vec2(-(p.y-mPos.y),(p.x-mPos.x))*exp(-mDist*1.4)*uM.z*.55;",
-    "  p+=swirl;",
-    "  vec2 q=vec2(fbm(p+vec2(0.,-t*.75)),fbm(p+vec2(4.1,2.3)+vec2(t*.35,-t*.6)));",
-    "  vec2 r=vec2(fbm(p+1.85*q+vec2(1.7,9.2)-vec2(t*.25,t*.9)),fbm(p+1.85*q+vec2(8.3,2.8)+vec2(t*.3,-t*.8)));",
-    "  float body=smoothstep(-.2,.95,fbm(p+2.1*r+vec2(0.,-t*1.1)));",
-    "  float tendrils=smoothstep(.48,1.24,ridgeWisp(p*1.15+2.2*r+vec2(t*.12,-t*1.25)));",
-    "  float fine=smoothstep(.60,1.32,ridgeWisp(p*2.1-1.6*q+vec2(-t*.2,-t*1.6)));",
+    "  vec2 mSwirl=vec2(-(p.y-mPos.y),(p.x-mPos.x))*exp(-mDist*1.9)*uM.z*.28;",
+    "  p+=mSwirl;",
+    "  vec2 q=vec2(fbm(p+vec2(t*.18,-t*.38)),fbm(p+vec2(3.7,1.9)+vec2(-t*.15,-t*.32)));",
+    "  vec2 r=vec2(fbm(p+1.55*q+vec2(1.4,6.8)+vec2(t*.12,-t*.45)),fbm(p+1.55*q+vec2(5.2,2.1)+vec2(-t*.14,-t*.40)));",
+    "  float smoke=smoothstep(-.18,.98,fbm(p*.92+1.65*r+vec2(0.,-t*.55)));",
+    "  float veilA=exp(-pow((p.y+.24+q.x*.34+sin(p.x*1.1+t*.9)*.08)*2.0,2.));",
+    "  float veilB=exp(-pow((p.y-.18+r.y*.36-cos(p.x*0.9-t*.7)*.10)*1.8,2.));",
+    "  float wisps=smoothstep(.28,.95,smoke*.65+(veilA+veilB)*.35);",
     "  float puffDist=distance(uv,uP.xy);",
-    "  float puff=uP.z*exp(-puffDist*puffDist*14.);",
-    "  float cursorHalo=uM.z*exp(-mDist*mDist*1.8);",
-    "  vec3 base=vec3(.014,.016,.025);",
-    "  vec3 deepIndigo=vec3(.14,.11,.30);",
-    "  vec3 smokeBody=vec3(.20,.23,.30);",
-    "  vec3 smokeWisp=vec3(.82,.88,.95);",
-    "  vec3 cyanTint=vec3(.22,.74,.97);",
+    "  float puff=uP.z*exp(-puffDist*puffDist*12.);",
+    "  float cursorHalo=uM.z*exp(-mDist*mDist*2.2);",
+    "  vec3 base=vec3(.016,.019,.030);",
+    "  vec3 deepIndigo=vec3(.13,.15,.34);",
+    "  vec3 mistSlate=vec3(.34,.42,.56);",
+    "  vec3 silverPlume=vec3(.72,.80,.90);",
+    "  vec3 arcticGlow=vec3(.16,.68,.92);",
     "  vec3 col=base;",
-    "  col+=deepIndigo*body*.28;",
-    "  col+=smokeBody*body*.52;",
-    "  col+=smokeWisp*pow(max(tendrils,.0001),1.35)*.50;",
-    "  col+=mix(smokeWisp,cyanTint,.38)*pow(max(fine,.0001),1.45)*.28;",
-    "  col+=cyanTint*body*tendrils*(.18+cursorHalo*.36);",
-    "  col+=mix(smokeWisp,cyanTint,.5)*puff*(.45+.55*tendrils);",
-    "  col*=1.-.26*length(uv-.5);",
+    "  col+=deepIndigo*smoke*.48;",
+    "  col+=mistSlate*wisps*.42;",
+    "  col+=silverPlume*pow(max(veilA*smoke,.0001),1.25)*.34;",
+    "  col+=arcticGlow*veilB*(.20+.18*smoothstep(.75,0.,uv.y)+cursorHalo*.26);",
+    "  col+=mix(silverPlume,arcticGlow,.45)*puff*.42;",
+    "  col*=1.-.32*length(uv-.5);",
     "  col+=dither(gl_FragCoord.xy)/255.;",
     "  gl_FragColor=vec4(clamp(col,0.,1.),1.);",
     "}"
@@ -133,9 +122,10 @@
   var mouse = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, e: 0 };
 
   function resize() {
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-    canvas.width = Math.max(400, Math.floor(window.innerWidth * dpr));
-    canvas.height = Math.max(300, Math.floor(window.innerHeight * dpr));
+    var isMobile = window.innerWidth < 768;
+    var dpr = isMobile ? 0.85 : Math.min(window.devicePixelRatio || 1, 1.25);
+    canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(240, Math.floor(window.innerHeight * dpr));
     gl.viewport(0, 0, canvas.width, canvas.height);
   }
 
@@ -158,7 +148,7 @@
     if (reduce) return;
     mouse.tx = ev.clientX / window.innerWidth;
     mouse.ty = 1 - ev.clientY / window.innerHeight;
-    mouse.e = Math.min(1, mouse.e + 0.18);
+    mouse.e = Math.min(1, mouse.e + 0.16);
   }, { passive: true });
 
   resize();
