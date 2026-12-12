@@ -66,13 +66,14 @@ h1,h2,h3,p{margin:0}
 /* ---------- CineVerify / LoveProject Smoke Backdrop ---------- */
 .smoke-backdrop{
   position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;user-select:none;
+  contain:strict;transform:translateZ(0);
   background:linear-gradient(135deg,#06070B 0%,#0E0A14 48%,#070C14 100%);
 }
 #smokeCanvas{
   position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
 }
 .smoke-plume{
-  position:absolute;border-radius:9999px;pointer-events:none;will-change:transform;
+  position:absolute;border-radius:9999px;pointer-events:none;
 }
 .smoke-plume-pink{
   left:-16%;top:-18%;width:95vw;height:95vh;opacity:.65;
@@ -110,10 +111,10 @@ h1,h2,h3,p{margin:0}
 .topbar{
   position:sticky;top:0;z-index:20;
   padding-top:env(safe-area-inset-top,0px);
-  background:rgba(7,8,11,.78);
+  background:rgba(8,10,14,.88);
   border-bottom:1px solid var(--line);
-  backdrop-filter:blur(22px) saturate(120%);
-  -webkit-backdrop-filter:blur(22px) saturate(120%);
+  backdrop-filter:blur(10px);
+  -webkit-backdrop-filter:blur(10px);
 }
 .topbar-inner{
   max-width:min(96vw,1660px);margin:0 auto;padding:11px 24px;
@@ -136,7 +137,7 @@ h1,h2,h3,p{margin:0}
 }
 .desk-nav a{
   text-decoration:none;padding:7px 14px;border-radius:999px;
-  font:600 13px/1 var(--body);color:var(--muted);transition:all .18s ease;white-space:nowrap;
+  font:600 13px/1 var(--body);color:var(--muted);transition:color .15s ease,background-color .15s ease;white-space:nowrap;
 }
 .desk-nav a:hover{color:var(--fg);background:rgba(255,255,255,.05)}
 .desk-nav a[aria-current="page"]{
@@ -147,7 +148,7 @@ h1,h2,h3,p{margin:0}
 .tool-btn{
   display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;
   background:rgba(255,255,255,.045);border:1px solid var(--line);white-space:nowrap;
-  font:600 12px/1 var(--body);color:var(--fg);cursor:pointer;transition:all .18s ease;
+  font:600 12px/1 var(--body);color:var(--fg);cursor:pointer;transition:border-color .15s ease,background-color .15s ease;
 }
 .tool-btn:hover{border-color:var(--line-hi);background:rgba(255,255,255,.09)}
 .tool-btn.focus-launch{border-color:rgba(56,189,248,.32);background:rgba(56,189,248,.10);color:#E0F2FE}
@@ -170,19 +171,17 @@ h1,h2,h3,p{margin:0}
   padding:18px 24px 104px;display:flex;flex-direction:column;gap:18px;
 }
 .hero-header,.stack{display:flex;flex-direction:column;gap:16px}
-@keyframes riseIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
-#view>.stack{animation:riseIn .22s ease-out}
+@keyframes riseIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+#view.route-enter>.stack{animation:riseIn .16s ease-out}
 
 /* ---------- Smoked Glass Panels ---------- */
 .panel{
   position:relative;
-  background:linear-gradient(160deg,rgba(15,17,24,.74),rgba(9,10,15,.66));
+  background:linear-gradient(160deg,rgba(16,19,27,.84),rgba(10,12,18,.78));
   border:1px solid rgba(255,255,255,.095);
   border-radius:14px;padding:18px 20px;
-  backdrop-filter:blur(18px) saturate(120%);
-  -webkit-backdrop-filter:blur(18px) saturate(120%);
-  box-shadow:0 18px 42px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.07);
-  transition:border-color .2s ease,transform .2s ease;
+  box-shadow:0 12px 28px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.06);
+  transition:border-color .15s ease;
 }
 .panel.exam{
   background:linear-gradient(155deg,color-mix(in srgb,var(--c) 14%,rgba(15,17,24,.82)),rgba(9,10,15,.72));
@@ -216,10 +215,10 @@ h1,h2,h3,p{margin:0}
 .exam-strip{display:grid;grid-template-columns:repeat(6,minmax(130px,1fr));gap:10px;overflow-x:auto;padding-bottom:2px;scrollbar-width:thin}
 .ex-pill{
   display:flex;flex-direction:column;gap:6px;padding:11px 12px;border-radius:11px;text-decoration:none;
-  background:rgba(14,15,19,.68);border:1px solid var(--line);
-  backdrop-filter:blur(16px);transition:all .18s ease;
+  background:rgba(15,18,25,.80);border:1px solid var(--line);
+  transition:border-color .15s ease,background-color .15s ease;
 }
-.ex-pill:hover{border-color:color-mix(in srgb,var(--c) 55%,transparent);transform:translateY(-2px);background:rgba(20,22,28,.84)}
+.ex-pill:hover{border-color:color-mix(in srgb,var(--c) 55%,transparent);background:rgba(22,25,34,.90)}
 .ex-pill-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .ex-pill-code{font:700 13px/1 var(--display);letter-spacing:.09em;text-transform:uppercase;color:var(--c)}
 .ex-pill-when{font:600 11px/1 var(--mono);color:var(--muted)}
@@ -249,7 +248,7 @@ h1,h2,h3,p{margin:0}
   background:rgba(255,255,255,.045);border:1px solid var(--line);border-radius:8px;
   padding:8px 14px;min-height:38px;cursor:pointer;text-decoration:none;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  font-size:12.5px;font-weight:600;color:var(--fg);transition:all .16s ease;
+  font-size:12.5px;font-weight:600;color:var(--fg);transition:border-color .14s ease,background-color .14s ease;
 }
 .btn:hover{border-color:var(--line-hi);background:rgba(255,255,255,.09)}
 .btn.primary{
@@ -265,11 +264,11 @@ h1,h2,h3,p{margin:0}
 .days{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:thin}
 .day{
   flex:none;width:54px;min-height:64px;border-radius:10px;padding:8px 0;
-  background:rgba(14,15,19,.66);border:1px solid var(--line);
+  background:rgba(15,18,25,.80);border:1px solid var(--line);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-  cursor:pointer;position:relative;transition:all .16s ease;
+  cursor:pointer;position:relative;transition:border-color .14s ease,background-color .14s ease;
 }
-.day:hover{border-color:var(--line-hi);transform:translateY(-1px)}
+.day:hover{border-color:var(--line-hi)}
 .day small{font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .day strong{font:700 22px/1 var(--display)}
 .day.sel{border-color:var(--fg);background:rgba(30,33,42,.90);box-shadow:0 8px 20px rgba(0,0,0,.4)}
@@ -367,12 +366,12 @@ h1,h2,h3,p{margin:0}
 .cal-cell{
   min-width:0;min-height:112px;padding:8px 9px;border-radius:10px;text-align:left;
   display:flex;flex-direction:column;gap:6px;position:relative;
-  background:rgba(8,10,14,.30);border:1px solid rgba(255,255,255,.07);transition:all .16s ease;
+  background:rgba(10,12,17,.45);border:1px solid rgba(255,255,255,.07);transition:border-color .14s ease,background-color .14s ease;
 }
 .cal-cell.empty{background:transparent;border-color:transparent;min-height:0}
 .cal-cell.out{opacity:.28}
-.cal-cell.in{cursor:pointer;background:rgba(13,16,22,.56);border-color:rgba(255,255,255,.12)}
-.cal-cell.in:hover{border-color:var(--line-hi);background:rgba(22,27,36,.72);transform:translateY(-1px)}
+.cal-cell.in{cursor:pointer;background:rgba(15,18,25,.72);border-color:rgba(255,255,255,.12)}
+.cal-cell.in:hover{border-color:var(--line-hi);background:rgba(22,27,36,.84)}
 .cal-cell.dimmed{opacity:.24}
 .cal-cell.sel{border-color:var(--fg);background:rgba(24,30,42,.80);box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .cal-cell.now{border-color:var(--accent)}
@@ -432,10 +431,10 @@ h1,h2,h3,p{margin:0}
 .exrow .l{font:600 12px var(--mono);color:var(--muted)}
 .dayrow{
   display:grid;grid-template-columns:74px 1fr;gap:14px;align-items:center;text-align:left;width:100%;
-  background:rgba(14,15,19,.68);border:1px solid var(--line);border-radius:11px;padding:13px 16px;cursor:pointer;
-  backdrop-filter:blur(18px);transition:all .16s ease;
+  background:rgba(15,18,25,.80);border:1px solid var(--line);border-radius:11px;padding:13px 16px;cursor:pointer;
+  transition:border-color .14s ease,background-color .14s ease;
 }
-.dayrow:hover{border-color:var(--line-hi);transform:translateY(-1px)}
+.dayrow:hover{border-color:var(--line-hi)}
 .dayrow.now{border-color:var(--accent)}
 .dayrow .dd strong{font:700 24px/1 var(--display);display:block}
 .dayrow .dd small{font-size:11px;color:var(--muted);text-transform:uppercase}
@@ -495,8 +494,8 @@ h1,h2,h3,p{margin:0}
 /* ---------- Mobile Bottom Tabs & Toast ---------- */
 .mobile-tabs{
   display:none;position:fixed;left:0;right:0;bottom:0;z-index:25;
-  background:rgba(7,8,11,.88);border-top:1px solid var(--line);
-  backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+  background:rgba(8,10,14,.92);border-top:1px solid var(--line);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   padding-bottom:env(safe-area-inset-bottom,0px);
 }
 .mobile-tabs div{display:flex;width:100%}

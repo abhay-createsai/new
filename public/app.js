@@ -1136,11 +1136,22 @@
     return "today";
   }
 
-  function render() {
+  var lastRouteRendered = "";
+  function render(animateRoute) {
     if (!syllabus) return;
     var ae = document.activeElement, fk = ae && ae.getAttribute && ae.getAttribute("data-k");
     var r = route(), v = document.getElementById("view");
+    var routeChanged = animateRoute || (lastRouteRendered && lastRouteRendered !== r);
+    lastRouteRendered = r;
+
     renderTop();
+    if (routeChanged) {
+      v.classList.remove("route-enter");
+      void v.offsetWidth;
+      v.classList.add("route-enter");
+    } else {
+      v.classList.remove("route-enter");
+    }
     if (r === "today") v.innerHTML = viewToday();
     else if (r === "calendar") v.innerHTML = viewCalendar();
     else if (r === "subjects") v.innerHTML = viewSubjects();
@@ -1272,7 +1283,7 @@
   });
 
   window.addEventListener("hashchange", function () {
-    render();
+    render(true);
     window.scrollTo(0, 0);
   });
 
@@ -1333,7 +1344,7 @@
       if (ui.mutating || document.hidden) return;
       try {
         var latest = await api("/api/state");
-        if (latest && (latest.version !== dbState.version || latest.updatedAt !== dbState.updatedAt)) {
+        if (latest && JSON.stringify(latest) !== JSON.stringify(dbState)) {
           applyState(latest);
           applyFocusFromState(dbState.activeFocus);
           render();
