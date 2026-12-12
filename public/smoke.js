@@ -1,234 +1,361 @@
 (function () {
   "use strict";
 
-  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var canvas = document.getElementById("smoke");
-  if (!canvas) return;
-  var ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  var w = 0, h = 0, dpr = 1;
-  var mouse = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, energy: 0 };
-  var ripples = [];
-  var motes = [];
-
-  var waves = [
-    { baseY: 0.76, amp: 38, freq: 0.0022, speed: 0.35, phase: 0.2, rim: "rgba(186,230,253,0.22)", fillTop: "rgba(56,189,248,0.11)", fillBot: "rgba(56,189,248,0)" },
-    { baseY: 0.70, amp: 46, freq: 0.0018, speed: -0.28, phase: 1.7, rim: "rgba(226,232,240,0.16)", fillTop: "rgba(148,163,184,0.08)", fillBot: "rgba(148,163,184,0)" },
-    { baseY: 0.62, amp: 34, freq: 0.0026, speed: 0.24, phase: 3.1, rim: "rgba(125,211,252,0.14)", fillTop: "rgba(56,189,248,0.06)", fillBot: "rgba(56,189,248,0)" },
-    { baseY: 0.84, amp: 28, freq: 0.0029, speed: -0.40, phase: 4.4, rim: "rgba(241,245,249,0.14)", fillTop: "rgba(226,232,240,0.06)", fillBot: "rgba(226,232,240,0)" },
-    { baseY: 0.28, amp: 30, freq: 0.0016, speed: 0.18, phase: 2.3, rim: "rgba(165,180,252,0.10)", fillTop: "rgba(99,102,241,0.05)", fillBot: "rgba(99,102,241,0)" }
-  ];
-
-  function resetMote(m, initial) {
-    m.x = Math.random() * w;
-    m.y = initial ? Math.random() * h : h + 12;
-    m.r = 0.8 + Math.random() * 1.4;
-    m.vy = -(0.14 + Math.random() * 0.28);
-    m.vx = (Math.random() - 0.5) * 0.18;
-    m.alpha = 0.12 + Math.random() * 0.26;
-    m.phase = Math.random() * Math.PI * 2;
-    m.cyan = Math.random() > 0.55;
-  }
-
-  function resize() {
-    dpr = window.innerWidth < 768 ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 2);
-    w = window.innerWidth;
-    h = window.innerHeight;
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    var targetMotes = w < 640 ? 16 : 28;
-    if (!motes.length) {
-      for (var i = 0; i < targetMotes; i++) {
-        var m = {};
-        resetMote(m, true);
-        motes.push(m);
-      }
-    }
-  }
-
-  function drawGrid() {
-    var step = w < 640 ? 32 : 40;
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,0.028)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (var x = (w % step) * 0.5; x < w; x += step) {
-      var px = Math.round(x) + 0.5;
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, h);
-    }
-    for (var y = (h % step) * 0.5; y < h; y += step) {
-      var py = Math.round(y) + 0.5;
-      ctx.moveTo(0, py);
-      ctx.lineTo(w, py);
-    }
-    ctx.stroke();
-
-    // Soft radial fade mask over the grid edges
-    var mask = ctx.createRadialGradient(w * 0.5, h * 0.38, Math.min(w, h) * 0.12, w * 0.5, h * 0.45, Math.max(w, h) * 0.72);
-    mask.addColorStop(0, "rgba(6,7,10,0)");
-    mask.addColorStop(1, "rgba(6,7,10,0.92)");
-    ctx.fillStyle = mask;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
-
-  function drawWave(wave, tSec) {
-    var segs = w < 640 ? 18 : 28;
-    var dx = w / segs;
-    var base = h * wave.baseY;
-    var pts = [];
-    var mx = mouse.x * w;
-    var my = mouse.y * h;
-
-    for (var i = 0; i <= segs; i++) {
-      var x = i * dx;
-      var y = base +
-        Math.sin(x * wave.freq + tSec * wave.speed + wave.phase) * wave.amp +
-        Math.cos(x * wave.freq * 1.7 - tSec * wave.speed * 0.65 + wave.phase) * (wave.amp * 0.42);
-
-      if (mouse.energy > 0.01) {
-        var dist = Math.hypot(x - mx, y - my);
-        var infl = Math.exp(-(dist * dist) / (2 * 220 * 220)) * mouse.energy;
-        y += (my > y ? -1 : 1) * infl * 22;
-      }
-      pts.push({ x: x, y: y });
-    }
-
-    // Fill soft translucent ribbon body downward
-    var grad = ctx.createLinearGradient(0, base - wave.amp * 1.5, 0, Math.min(h, base + 260));
-    grad.addColorStop(0, wave.fillTop);
-    grad.addColorStop(1, wave.fillBot);
-
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (var j = 1; j < pts.length - 1; j++) {
-      var xc = (pts[j].x + pts[j + 1].x) * 0.5;
-      var yc = (pts[j].y + pts[j + 1].y) * 0.5;
-      ctx.quadraticCurveTo(pts[j].x, pts[j].y, xc, yc);
-    }
-    var last = pts[pts.length - 1];
-    ctx.lineTo(last.x, last.y);
-
-    ctx.strokeStyle = wave.rim;
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
-
-    ctx.lineTo(w, h);
-    ctx.lineTo(0, h);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-  }
-
-  function render(nowMs) {
-    var tSec = nowMs * 0.001;
-
-    // Smooth pointer state
-    mouse.x += (mouse.tx - mouse.x) * 0.08;
-    mouse.y += (mouse.ty - mouse.y) * 0.08;
-    mouse.energy *= 0.96;
-    if (mouse.energy < 0.004) mouse.energy = 0;
-
-    // 1. Clean carbon base + studio top keylight
-    ctx.fillStyle = "#06070A";
-    ctx.fillRect(0, 0, w, h);
-
-    var topGlow = ctx.createRadialGradient(w * 0.5, -h * 0.12, 10, w * 0.5, h * 0.12, Math.max(w, h) * 0.72);
-    topGlow.addColorStop(0, "rgba(56,189,248,0.11)");
-    topGlow.addColorStop(0.45, "rgba(30,41,59,0.16)");
-    topGlow.addColorStop(1, "rgba(6,7,10,0)");
-    ctx.fillStyle = topGlow;
-    ctx.fillRect(0, 0, w, h);
-
-    // 2. Architectural coordinate grid
-    drawGrid();
-
-    // 3. Flowing silk-smoke ribbons
-    for (var i = 0; i < waves.length; i++) {
-      drawWave(waves[i], tSec);
-    }
-
-    // 4. Cursor ambient halo
-    if (mouse.energy > 0.01) {
-      var mx = mouse.x * w, my = mouse.y * h;
-      var halo = ctx.createRadialGradient(mx, my, 0, mx, my, 210);
-      halo.addColorStop(0, "rgba(56,189,248," + (0.09 * mouse.energy).toFixed(3) + ")");
-      halo.addColorStop(1, "rgba(56,189,248,0)");
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(mx, my, 210, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 5. Drifting micro-motes
-    for (var k = 0; k < motes.length; k++) {
-      var m = motes[k];
-      if (!reduce) {
-        m.phase += 0.014;
-        m.x += m.vx + Math.sin(m.phase) * 0.12;
-        m.y += m.vy;
-        if (m.y < -12) resetMote(m, false);
-      }
-      ctx.fillStyle = m.cyan
-        ? "rgba(125,211,252," + m.alpha.toFixed(3) + ")"
-        : "rgba(226,232,240," + (m.alpha * 0.8).toFixed(3) + ")";
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 6. Task completion ripple rings
-    for (var r = ripples.length - 1; r >= 0; r--) {
-      var rp = ripples[r];
-      rp.radius += 3.2;
-      rp.alpha *= 0.94;
-      if (rp.alpha < 0.01) {
-        ripples.splice(r, 1);
-        continue;
-      }
-      ctx.strokeStyle = "rgba(56,189,248," + rp.alpha.toFixed(3) + ")";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(rp.x, rp.y, rp.radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-
-  window.__puff = function (x, y) {
-    if (reduce) return;
-    if (ripples.length > 8) ripples.shift();
-    ripples.push({ x: x, y: y, radius: 8, alpha: 0.55 });
+  var SMOKE_PALETTES = {
+    pink: { r: 244, g: 114, b: 182 },
+    pinkSoft: { r: 251, g: 182, b: 206 },
+    sky: { r: 56, g: 189, b: 248 },
+    skySoft: { r: 125, g: 211, b: 252 },
+    white: { r: 255, g: 255, b: 255 }
   };
 
-  window.addEventListener("pointermove", function (ev) {
-    if (reduce) return;
-    mouse.tx = ev.clientX / window.innerWidth;
-    mouse.ty = ev.clientY / window.innerHeight;
-    mouse.energy = Math.min(1, mouse.energy + 0.18);
-  }, { passive: true });
+  var HUE_WEIGHTS = [
+    "pink", "pinkSoft", "pinkSoft",
+    "sky", "skySoft", "skySoft",
+    "white", "white", "white"
+  ];
 
-  resize();
-  window.addEventListener("resize", function () {
-    resize();
-    if (reduce) render(12000);
-  });
+  var RIPPLE_HUES = ["skySoft", "pinkSoft", "white"];
 
-  if (reduce) {
-    render(12000);
-  } else {
-    var raf = 0;
-    function tick(ts) {
-      render(ts);
-      raf = requestAnimationFrame(tick);
+  function createSmokeSprites() {
+    var sprites = {};
+    var size = 256;
+    var half = size / 2;
+    var keys = Object.keys(SMOKE_PALETTES);
+
+    for (var i = 0; i < keys.length; i++) {
+      var hue = keys[i];
+      var color = SMOKE_PALETTES[hue];
+      var off = document.createElement("canvas");
+      off.width = size;
+      off.height = size;
+      var octx = off.getContext("2d");
+      var grad = octx.createRadialGradient(half, half, 0, half, half, half);
+      grad.addColorStop(0, "rgba(" + color.r + "," + color.g + "," + color.b + ",0.82)");
+      grad.addColorStop(0.45, "rgba(" + color.r + "," + color.g + "," + color.b + ",0.44)");
+      grad.addColorStop(0.78, "rgba(" + color.r + "," + color.g + "," + color.b + ",0.13)");
+      grad.addColorStop(1, "rgba(" + color.r + "," + color.g + "," + color.b + ",0)");
+      octx.fillStyle = grad;
+      octx.fillRect(0, 0, size, size);
+      sprites[hue] = off;
     }
-    raf = requestAnimationFrame(tick);
+    return sprites;
+  }
+
+  function createCursorGlowSprite() {
+    var size = 256;
+    var half = size / 2;
+    var off = document.createElement("canvas");
+    off.width = size;
+    off.height = size;
+    var octx = off.getContext("2d");
+    var grad = octx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, "rgba(255,255,255,0.28)");
+    grad.addColorStop(0.35, "rgba(125,211,252,0.16)");
+    grad.addColorStop(0.68, "rgba(249,168,212,0.12)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    octx.fillStyle = grad;
+    octx.fillRect(0, 0, size, size);
+    return off;
+  }
+
+  function initSmokeBackground() {
+    var canvas = document.getElementById("smokeCanvas");
+    if (!canvas || !canvas.getContext) return;
+    var ctx = canvas.getContext("2d", { alpha: true });
+    if (!ctx) return;
+
+    var prefersReducedMotion = window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    var smokeSprites = createSmokeSprites();
+    var cursorSprite = createCursorGlowSprite();
+    var animationFrameId = null;
+    var width = window.innerWidth;
+    var height = window.innerHeight;
+
+    function syncCanvasSize() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width;
+      canvas.height = height;
+    }
+    syncCanvasSize();
+
+    var pointer = {
+      targetX: width / 2,
+      targetY: height / 2,
+      x: width / 2,
+      y: height / 2,
+      vx: 0,
+      vy: 0,
+      presence: 0,
+      active: false
+    };
+
+    var MAX_PARTICLES = width < 768 ? 11 : 18;
+    var MAX_RIPPLES = 6;
+    var particles = [];
+    var ripples = [];
+    var rippleHueIndex = 0;
+
+    function createParticle(x, y) {
+      var hue = HUE_WEIGHTS[Math.floor(Math.random() * HUE_WEIGHTS.length)];
+      var isWhite = hue === "white";
+      return {
+        x: typeof x === "number" ? x : Math.random() * width,
+        y: typeof y === "number" ? y : height + 80 - Math.random() * (height * 0.95),
+        vx: (Math.random() - 0.5) * 0.5,
+        vy: -0.24 - Math.random() * 0.4,
+        radius: (width < 768 ? 95 : 130) + Math.random() * 115,
+        maxRadius: (width < 768 ? 200 : 270) + Math.random() * 200,
+        growthRate: 0.25 + Math.random() * 0.28,
+        aspectX: 1.3 + Math.random() * 0.45,
+        aspectY: 0.8 + Math.random() * 0.22,
+        alpha: 0,
+        maxAlpha: isWhite ? 0.24 + Math.random() * 0.12 : 0.17 + Math.random() * 0.11,
+        fadeInRate: 0.004 + Math.random() * 0.004,
+        fadeOutRate: 0.0018 + Math.random() * 0.0022,
+        state: "fadeIn",
+        rotation: Math.random() * Math.PI * 2,
+        rotationSpeed: (Math.random() - 0.5) * 0.004,
+        hue: hue
+      };
+    }
+
+    function spawnParticle(x, y) {
+      if (particles.length < MAX_PARTICLES) {
+        particles.push(createParticle(x, y));
+      }
+    }
+
+    function spawnRipple(x, y, strong, hueOverride) {
+      if (ripples.length >= MAX_RIPPLES) ripples.shift();
+      var hue = hueOverride || RIPPLE_HUES[rippleHueIndex++ % RIPPLE_HUES.length];
+      ripples.push({
+        x: x,
+        y: y,
+        radius: strong ? 20 : 24,
+        maxRadius: strong ? 240 : 165,
+        speed: strong ? 5.2 : 3.8,
+        bandWidth: strong ? 140 : 110,
+        alpha: strong ? 0.30 : 0.18,
+        maxAlpha: strong ? 0.30 : 0.18,
+        hue: hue
+      });
+    }
+
+    window.__puff = function (x, y) {
+      if (prefersReducedMotion) return;
+      spawnRipple(x, y, true);
+    };
+
+    for (var i = 0; i < MAX_PARTICLES; i++) {
+      var p = createParticle(Math.random() * width, Math.random() * height);
+      p.alpha = (0.35 + Math.random() * 0.65) * p.maxAlpha;
+      p.radius += Math.random() * (p.maxRadius - p.radius) * 0.55;
+      p.state = Math.random() > 0.45 ? "fadeOut" : "fadeIn";
+      particles.push(p);
+    }
+
+    var lastRippleX = -9999;
+    var lastRippleY = -9999;
+    var lastRippleTime = 0;
+
+    function handlePointerMove(e) {
+      if (!pointer.active) {
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+      }
+      pointer.targetX = e.clientX;
+      pointer.targetY = e.clientY;
+      pointer.active = true;
+
+      var now = performance.now();
+      var dist = Math.hypot(e.clientX - lastRippleX, e.clientY - lastRippleY);
+      if (dist >= 110 && now - lastRippleTime >= 150) {
+        lastRippleX = e.clientX;
+        lastRippleY = e.clientY;
+        lastRippleTime = now;
+        spawnRipple(e.clientX, e.clientY, false);
+      }
+    }
+
+    function handlePointerDown(e) {
+      lastRippleX = e.clientX;
+      lastRippleY = e.clientY;
+      lastRippleTime = performance.now();
+      var primaryHue = RIPPLE_HUES[rippleHueIndex++ % RIPPLE_HUES.length];
+      spawnRipple(e.clientX, e.clientY, true, primaryHue);
+    }
+
+    function handlePointerLeave() {
+      pointer.active = false;
+    }
+
+    window.addEventListener("resize", syncCanvasSize);
+    if (!prefersReducedMotion) {
+      window.addEventListener("pointermove", handlePointerMove, { passive: true });
+      window.addEventListener("pointerdown", handlePointerDown, { passive: true });
+      document.addEventListener("pointerleave", handlePointerLeave);
+    }
+
+    var time = 0;
+    var lastDraw = 0;
+
+    function drawFrame(now) {
+      if (!prefersReducedMotion && !document.hidden) {
+        animationFrameId = requestAnimationFrame(drawFrame);
+      }
+      if (now && now - lastDraw < 32) return;
+      lastDraw = now || 0;
+
+      time += 0.012;
+      ctx.clearRect(0, 0, width, height);
+
+      var prevX = pointer.x;
+      var prevY = pointer.y;
+      pointer.x += (pointer.targetX - pointer.x) * 0.09;
+      pointer.y += (pointer.targetY - pointer.y) * 0.09;
+      pointer.vx = pointer.x - prevX;
+      pointer.vy = pointer.y - prevY;
+
+      var targetPresence = pointer.active ? 1 : 0;
+      pointer.presence += (targetPresence - pointer.presence) * 0.08;
+
+      if (!prefersReducedMotion) {
+        for (var r = ripples.length - 1; r >= 0; r--) {
+          var wave = ripples[r];
+          wave.radius += wave.speed;
+          wave.bandWidth += 1.2;
+          wave.speed *= 0.975;
+          var progress = wave.radius / wave.maxRadius;
+          wave.alpha = wave.maxAlpha * Math.pow(Math.max(0, 1 - progress), 2.0);
+          if (wave.radius >= wave.maxRadius || wave.alpha <= 0.005) {
+            ripples.splice(r, 1);
+          }
+        }
+      }
+
+      for (var i = particles.length - 1; i >= 0; i--) {
+        var pt = particles[i];
+        if (!prefersReducedMotion) {
+          var windX = Math.sin(time + pt.y * 0.0035) * 0.35;
+          var windY = Math.cos(time * 0.8 + pt.x * 0.0035) * 0.15;
+          var swayX = 0;
+          var swayY = 0;
+
+          if (pointer.presence > 0.02) {
+            var dx = pt.x - pointer.x;
+            var dy = pt.y - pointer.y;
+            var dist = Math.hypot(dx, dy);
+            if (dist < 240 && dist > 1) {
+              var factor = (1 - dist / 240) * pointer.presence;
+              swayX = (dx / dist) * factor * 0.38 + pointer.vx * factor * 0.1;
+              swayY = (dy / dist) * factor * 0.38 + pointer.vy * factor * 0.1;
+            }
+          }
+
+          pt.x += pt.vx + windX + swayX;
+          pt.y += pt.vy + windY + swayY;
+          pt.rotation += pt.rotationSpeed;
+
+          if (pt.radius < pt.maxRadius) pt.radius += pt.growthRate;
+
+          if (pt.state === "fadeIn") {
+            pt.alpha += pt.fadeInRate;
+            if (pt.alpha >= pt.maxAlpha) {
+              pt.alpha = pt.maxAlpha;
+              pt.state = "fadeOut";
+            }
+          } else {
+            pt.alpha -= pt.fadeOutRate;
+          }
+
+          if (
+            pt.alpha <= 0.005 ||
+            pt.y < -pt.maxRadius * 1.2 ||
+            pt.x < -pt.maxRadius * 1.2 ||
+            pt.x > width + pt.maxRadius * 1.2
+          ) {
+            particles.splice(i, 1);
+            spawnParticle(Math.random() * width, height + 80);
+            continue;
+          }
+        }
+
+        var sprite = smokeSprites[pt.hue];
+        ctx.save();
+        ctx.globalAlpha = pt.alpha;
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rotation);
+        ctx.scale(pt.aspectX, pt.aspectY);
+        ctx.drawImage(sprite, -pt.radius, -pt.radius, pt.radius * 2, pt.radius * 2);
+        ctx.restore();
+      }
+
+      if (!prefersReducedMotion && ripples.length > 0) {
+        for (var rr = 0; rr < ripples.length; rr++) {
+          var rw2 = ripples[rr];
+          var outerRadius = rw2.radius + rw2.bandWidth * 0.55;
+          var innerRadius = Math.max(0, rw2.radius - rw2.bandWidth * 0.55);
+          if (outerRadius <= 1) continue;
+
+          var peakStop = Math.min(
+            0.78,
+            Math.max(0.22, (rw2.radius - innerRadius) / Math.max(1, outerRadius - innerRadius))
+          );
+          var rCol = SMOKE_PALETTES[rw2.hue];
+
+          var ringGrad = ctx.createRadialGradient(rw2.x, rw2.y, innerRadius, rw2.x, rw2.y, outerRadius);
+          ringGrad.addColorStop(0, "rgba(" + rCol.r + "," + rCol.g + "," + rCol.b + ",0)");
+          ringGrad.addColorStop(peakStop, "rgba(" + rCol.r + "," + rCol.g + "," + rCol.b + "," + rw2.alpha + ")");
+          ringGrad.addColorStop(1, "rgba(" + rCol.r + "," + rCol.g + "," + rCol.b + ",0)");
+
+          ctx.fillStyle = ringGrad;
+          ctx.beginPath();
+          ctx.arc(rw2.x, rw2.y, outerRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (!prefersReducedMotion && pointer.presence > 0.02) {
+        var mistRadius = 300;
+        ctx.save();
+        ctx.globalAlpha = pointer.presence * 0.85;
+        ctx.drawImage(
+          cursorSprite,
+          pointer.x - mistRadius,
+          pointer.y - mistRadius,
+          mistRadius * 2,
+          mistRadius * 2
+        );
+        ctx.restore();
+      }
+
+      while (particles.length < MAX_PARTICLES) {
+        spawnParticle();
+      }
+    }
+
     document.addEventListener("visibilitychange", function () {
-      if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
-      else if (!raf) { raf = requestAnimationFrame(tick); }
+      if (prefersReducedMotion) return;
+      if (document.hidden) {
+        if (animationFrameId !== null) {
+          cancelAnimationFrame(animationFrameId);
+          animationFrameId = null;
+        }
+      } else if (animationFrameId === null) {
+        animationFrameId = requestAnimationFrame(drawFrame);
+      }
     });
+
+    drawFrame(performance.now());
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initSmokeBackground);
+  } else {
+    initSmokeBackground();
   }
 })();

@@ -18,7 +18,12 @@
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<canvas id="smoke" aria-hidden="true"></canvas>
+<div id="smokeBackdrop" class="smoke-backdrop" aria-hidden="true">
+  <div class="smoke-plume smoke-plume-pink animate-smoke-1"></div>
+  <div class="smoke-plume smoke-plume-sky animate-smoke-2"></div>
+  <div class="smoke-plume smoke-plume-veil animate-smoke-3"></div>
+  <canvas id="smokeCanvas"></canvas>
+</div>
 <div class="ambient-vignette" aria-hidden="true"></div>
 
 <header class="topbar">
@@ -55,7 +60,7 @@
 
 <div id="app">
   <section class="hero-header" id="top"></section>
-  <main id="view"></main>
+  <main id="view"><div class="panel"><p class="label">Loading Finals Tracker...</p></div></main>
 </div>
 
 <nav class="mobile-tabs" aria-label="Sections">
@@ -158,6 +163,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="/syllabus-fallback.js"></script>
 <script src="/smoke.js"></script>
 <script src="/app.js"></script>
 </body>

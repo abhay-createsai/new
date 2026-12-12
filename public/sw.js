@@ -1,8 +1,9 @@
-const CACHE_NAME = "finals-tracker-v4";
+const CACHE_NAME = "finals-tracker-v5";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
   "/styles.css",
+  "/syllabus-fallback.js",
   "/app.js",
   "/smoke.js",
   "/manifest.webmanifest",

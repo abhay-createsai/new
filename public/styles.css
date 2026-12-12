@@ -36,12 +36,47 @@ h1,h2,h3,p{margin:0}
 .s-DS{--c:var(--c-DS)}.s-DSA{--c:var(--c-DSA)}.s-DE{--c:var(--c-DE)}
 .s-OOPs{--c:var(--c-OOPs)}.s-Python{--c:var(--c-Python)}.s-UHV{--c:var(--c-UHV)}
 
-/* ---------- Background Layers ---------- */
-#smoke,.ambient-vignette{
-  position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;
+/* ---------- CineVerify / LoveProject Smoke Backdrop ---------- */
+.smoke-backdrop{
+  position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;user-select:none;
+  background:linear-gradient(135deg,#06070B 0%,#0E0A14 48%,#070C14 100%);
 }
+#smokeCanvas{
+  position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
+}
+.smoke-plume{
+  position:absolute;border-radius:9999px;pointer-events:none;will-change:transform;
+}
+.smoke-plume-pink{
+  left:-16%;top:-18%;width:95vw;height:95vh;opacity:.65;
+  background:radial-gradient(circle at 42% 45%,rgba(244,114,182,.26) 0%,rgba(251,182,206,.14) 42%,transparent 72%);
+}
+.smoke-plume-sky{
+  right:-16%;bottom:-16%;width:95vw;height:95vh;opacity:.72;
+  background:radial-gradient(circle at 58% 55%,rgba(56,189,248,.26) 0%,rgba(125,211,252,.16) 44%,transparent 74%);
+}
+.smoke-plume-veil{
+  left:8%;top:8%;width:88vw;height:88vh;opacity:.48;
+  background:radial-gradient(ellipse at 50% 45%,rgba(255,255,255,.16) 0%,rgba(186,230,253,.14) 42%,rgba(251,207,232,.12) 66%,transparent 82%);
+}
+@keyframes smoke-drift-1{
+  0%,100%{transform:translate3d(-8%,-4%,0) scale(1) rotate(0deg)}
+  50%{transform:translate3d(10%,7%,0) scale(1.16) rotate(10deg)}
+}
+@keyframes smoke-drift-2{
+  0%,100%{transform:translate3d(7%,6%,0) scale(1.06) rotate(0deg)}
+  50%{transform:translate3d(-9%,-7%,0) scale(.94) rotate(-12deg)}
+}
+@keyframes smoke-drift-3{
+  0%,100%{transform:translate3d(-4%,8%,0) scale(.95) rotate(-4deg)}
+  50%{transform:translate3d(6%,-6%,0) scale(1.14) rotate(6deg)}
+}
+.animate-smoke-1{animation:smoke-drift-1 22s ease-in-out infinite}
+.animate-smoke-2{animation:smoke-drift-2 28s ease-in-out infinite}
+.animate-smoke-3{animation:smoke-drift-3 18s ease-in-out infinite}
 .ambient-vignette{
-  background:radial-gradient(circle at 50% 40%,transparent 52%,rgba(4,5,8,.55) 100%);
+  position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;
+  background:radial-gradient(circle at 50% 40%,transparent 52%,rgba(4,5,8,.52) 100%);
 }
 
 /* ---------- Topbar ---------- */

@@ -106,9 +106,18 @@
 
   /* ---------- API Calls ---------- */
   async function api(url, opts) {
-    var res = await fetch(url, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    return res.json();
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var tid = ctrl ? setTimeout(function () { ctrl.abort(); }, 5000) : 0;
+    try {
+      var res = await fetch(url, Object.assign({
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl ? ctrl.signal : undefined
+      }, opts || {}));
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    } finally {
+      if (tid) clearTimeout(tid);
+    }
   }
 
   function applyState(nextState) {
@@ -1158,18 +1167,49 @@
   }
 
   /* ---------- Boot ---------- */
+  var modalsBound = false;
+  function hydrateCurriculum(src) {
+    syllabus = src;
+    START = new Date(syllabus.START_DATE[0], syllabus.START_DATE[1], syllabus.START_DATE[2]);
+    NDAYS = syllabus.NDAYS;
+    SUBJ = syllabus.SUBJ;
+    ORDER = syllabus.ORDER;
+    PLAN = syllabus.PLAN;
+    ui.day = todayIdx();
+  }
+
+  function ensureInitializedUi() {
+    if (!modalsBound) {
+      modalsBound = true;
+      setupFocusModal();
+      setupSummaryModal();
+      setInterval(updateLiveCountdown, 1000);
+    }
+    render();
+  }
+
   async function boot() {
     setupPwa();
+
+    // Instant zero-blank render from bundled syllabus + localStorage before network finishes
+    if (window.__SYLLABUS__) {
+      hydrateCurriculum(window.__SYLLABUS__);
+      try {
+        var localBackup = localStorage.getItem(LS_BACKUP);
+        var localLegacy = localStorage.getItem(LS_LEGACY);
+        if (localBackup) {
+          dbState = Object.assign(dbState, JSON.parse(localBackup));
+        } else if (localLegacy) {
+          dbState.done = JSON.parse(localLegacy) || {};
+        }
+      } catch (e) {}
+      ensureInitializedUi();
+    }
+
     try {
       var bootData = await api("/api/bootstrap");
-      syllabus = bootData.syllabus;
+      hydrateCurriculum(bootData.syllabus);
       try { localStorage.setItem(LS_SYLLABUS, JSON.stringify(syllabus)); } catch (e) {}
-      START = new Date(syllabus.START_DATE[0], syllabus.START_DATE[1], syllabus.START_DATE[2]);
-      NDAYS = syllabus.NDAYS;
-      SUBJ = syllabus.SUBJ;
-      ORDER = syllabus.ORDER;
-      PLAN = syllabus.PLAN;
-      ui.day = todayIdx();
       applyState(bootData.state);
 
       try {
@@ -1191,28 +1231,17 @@
       } catch (e) {}
 
       setSyncPill(true);
-      setupFocusModal();
-      setupSummaryModal();
-      render();
-      setInterval(updateLiveCountdown, 1000);
+      ensureInitializedUi();
     } catch (err) {
       setSyncPill(false);
+      if (syllabus) return;
       try {
         var cachedSyl = localStorage.getItem(LS_SYLLABUS);
         var cachedState = localStorage.getItem(LS_BACKUP);
         if (cachedSyl) {
-          syllabus = JSON.parse(cachedSyl);
-          START = new Date(syllabus.START_DATE[0], syllabus.START_DATE[1], syllabus.START_DATE[2]);
-          NDAYS = syllabus.NDAYS;
-          SUBJ = syllabus.SUBJ;
-          ORDER = syllabus.ORDER;
-          PLAN = syllabus.PLAN;
-          ui.day = todayIdx();
+          hydrateCurriculum(JSON.parse(cachedSyl));
           if (cachedState) dbState = JSON.parse(cachedState);
-          setupFocusModal();
-          setupSummaryModal();
-          render();
-          setInterval(updateLiveCountdown, 1000);
+          ensureInitializedUi();
           showToast("Offline mode · loaded cached data");
           return;
         }
