@@ -1,4 +1,4 @@
-const CACHE_NAME = "finals-tracker-v3";
+const CACHE_NAME = "finals-tracker-v4";
 const SHELL_ASSETS = [
   "/",
   "/index.html",

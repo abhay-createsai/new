@@ -4,179 +4,231 @@
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var canvas = document.getElementById("smoke");
   if (!canvas) return;
+  var ctx = canvas.getContext("2d");
+  if (!ctx) return;
 
-  var gl = null;
-  try {
-    gl = canvas.getContext("webgl", {
-      antialias: true,
-      alpha: false,
-      powerPreference: "low-power"
-    });
-  } catch (e) {}
+  var w = 0, h = 0, dpr = 1;
+  var mouse = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, energy: 0 };
+  var ripples = [];
+  var motes = [];
 
-  if (!gl) {
-    document.body.style.backgroundImage =
-      "radial-gradient(65% 50% at 18% 20%, rgba(99,102,241,.22), transparent 65%)," +
-      "radial-gradient(60% 55% at 82% 78%, rgba(56,189,248,.22), transparent 65%)";
-    return;
+  var waves = [
+    { baseY: 0.76, amp: 38, freq: 0.0022, speed: 0.35, phase: 0.2, rim: "rgba(186,230,253,0.22)", fillTop: "rgba(56,189,248,0.11)", fillBot: "rgba(56,189,248,0)" },
+    { baseY: 0.70, amp: 46, freq: 0.0018, speed: -0.28, phase: 1.7, rim: "rgba(226,232,240,0.16)", fillTop: "rgba(148,163,184,0.08)", fillBot: "rgba(148,163,184,0)" },
+    { baseY: 0.62, amp: 34, freq: 0.0026, speed: 0.24, phase: 3.1, rim: "rgba(125,211,252,0.14)", fillTop: "rgba(56,189,248,0.06)", fillBot: "rgba(56,189,248,0)" },
+    { baseY: 0.84, amp: 28, freq: 0.0029, speed: -0.40, phase: 4.4, rim: "rgba(241,245,249,0.14)", fillTop: "rgba(226,232,240,0.06)", fillBot: "rgba(226,232,240,0)" },
+    { baseY: 0.28, amp: 30, freq: 0.0016, speed: 0.18, phase: 2.3, rim: "rgba(165,180,252,0.10)", fillTop: "rgba(99,102,241,0.05)", fillBot: "rgba(99,102,241,0)" }
+  ];
+
+  function resetMote(m, initial) {
+    m.x = Math.random() * w;
+    m.y = initial ? Math.random() * h : h + 12;
+    m.r = 0.8 + Math.random() * 1.4;
+    m.vy = -(0.14 + Math.random() * 0.28);
+    m.vx = (Math.random() - 0.5) * 0.18;
+    m.alpha = 0.12 + Math.random() * 0.26;
+    m.phase = Math.random() * Math.PI * 2;
+    m.cyan = Math.random() > 0.55;
   }
-
-  var vs = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
-  var fs = [
-    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
-    "precision highp float;",
-    "#else",
-    "precision mediump float;",
-    "#endif",
-    "uniform vec2 uR;uniform float uT;uniform vec3 uP;uniform vec3 uM;",
-    "vec3 mod289(vec3 x){return x-floor(x*(1./289.))*289.;}",
-    "vec2 mod289(vec2 x){return x-floor(x*(1./289.))*289.;}",
-    "vec3 permute(vec3 x){return mod289(((x*34.)+1.)*x);}",
-    "float snoise(vec2 v){",
-    "  const vec4 C=vec4(.211324865405187,.366025403784439,-.577350269189626,.024390243902439);",
-    "  vec2 i=floor(v+dot(v,C.yy));",
-    "  vec2 x0=v-i+dot(i,C.xx);",
-    "  vec2 i1=(x0.x>x0.y)?vec2(1.,0.):vec2(0.,1.);",
-    "  vec4 x12=x0.xyxy+C.xxzz;x12.xy-=i1;",
-    "  i=mod289(i);",
-    "  vec3 p=permute(permute(i.y+vec3(0.,i1.y,1.))+i.x+vec3(0.,i1.x,1.));",
-    "  vec3 m=max(.5-vec3(dot(x0,x0),dot(x12.xy,x12.xy),dot(x12.zw,x12.zw)),0.);",
-    "  m=m*m;m=m*m;",
-    "  vec3 x=2.*fract(p*C.www)-1.;",
-    "  vec3 h=abs(x)-.5;vec3 ox=floor(x+.5);vec3 a0=x-ox;",
-    "  m*=1.79284291400159-.85373472095314*(a0*a0+h*h);",
-    "  vec3 g;g.x=a0.x*x0.x+h.x*x0.y;g.yz=a0.yz*x12.xz+h.yz*x12.yw;",
-    "  return 130.*dot(m,g);",
-    "}",
-    "float fbm(vec2 p){",
-    "  float v=0.,a=.54;",
-    "  mat2 m=mat2(.82,.57,-.57,.82);",
-    "  for(int i=0;i<4;i++){v+=a*snoise(p);p=m*p*1.78;a*=.48;}",
-    "  return v;",
-    "}",
-    "float dither(vec2 co){return fract(sin(dot(co,vec2(12.9898,78.233)))*43758.5453)-.5;}",
-    "void main(){",
-    "  vec2 uv=gl_FragCoord.xy/uR;",
-    "  float asp=uR.x/uR.y;",
-    "  vec2 p=vec2((uv.x-.5)*asp,uv.y-.5)*1.28;",
-    "  float t=uT*.07;",
-    "  vec2 mPos=vec2((uM.x-.5)*asp,uM.y-.5)*1.28;",
-    "  float mDist=length(p-mPos);",
-    "  vec2 mSwirl=vec2(-(p.y-mPos.y),(p.x-mPos.x))*exp(-mDist*1.9)*uM.z*.28;",
-    "  p+=mSwirl;",
-    "  vec2 q=vec2(fbm(p+vec2(t*.18,-t*.38)),fbm(p+vec2(3.7,1.9)+vec2(-t*.15,-t*.32)));",
-    "  vec2 r=vec2(fbm(p+1.55*q+vec2(1.4,6.8)+vec2(t*.12,-t*.45)),fbm(p+1.55*q+vec2(5.2,2.1)+vec2(-t*.14,-t*.40)));",
-    "  float smoke=smoothstep(-.18,.98,fbm(p*.92+1.65*r+vec2(0.,-t*.55)));",
-    "  float veilA=exp(-pow((p.y+.24+q.x*.34+sin(p.x*1.1+t*.9)*.08)*2.0,2.));",
-    "  float veilB=exp(-pow((p.y-.18+r.y*.36-cos(p.x*0.9-t*.7)*.10)*1.8,2.));",
-    "  float wisps=smoothstep(.28,.95,smoke*.65+(veilA+veilB)*.35);",
-    "  float puffDist=distance(uv,uP.xy);",
-    "  float puff=uP.z*exp(-puffDist*puffDist*12.);",
-    "  float cursorHalo=uM.z*exp(-mDist*mDist*2.2);",
-    "  vec3 base=vec3(.016,.019,.030);",
-    "  vec3 deepIndigo=vec3(.13,.15,.34);",
-    "  vec3 mistSlate=vec3(.34,.42,.56);",
-    "  vec3 silverPlume=vec3(.72,.80,.90);",
-    "  vec3 arcticGlow=vec3(.16,.68,.92);",
-    "  vec3 col=base;",
-    "  col+=deepIndigo*smoke*.48;",
-    "  col+=mistSlate*wisps*.42;",
-    "  col+=silverPlume*pow(max(veilA*smoke,.0001),1.25)*.34;",
-    "  col+=arcticGlow*veilB*(.20+.18*smoothstep(.75,0.,uv.y)+cursorHalo*.26);",
-    "  col+=mix(silverPlume,arcticGlow,.45)*puff*.42;",
-    "  col*=1.-.32*length(uv-.5);",
-    "  col+=dither(gl_FragCoord.xy)/255.;",
-    "  gl_FragColor=vec4(clamp(col,0.,1.),1.);",
-    "}"
-  ].join("\n");
-
-  function compile(type, src) {
-    var s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
-  }
-  var vsObj = compile(gl.VERTEX_SHADER, vs);
-  var fsObj = compile(gl.FRAGMENT_SHADER, fs);
-  var prog = vsObj && fsObj ? gl.createProgram() : null;
-  if (prog) {
-    gl.attachShader(prog, vsObj);
-    gl.attachShader(prog, fsObj);
-    gl.linkProgram(prog);
-  }
-  if (!prog || !gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-
-  gl.useProgram(prog);
-  var buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  var loc = gl.getAttribLocation(prog, "p");
-  gl.enableVertexAttribArray(loc);
-  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-  var uR = gl.getUniformLocation(prog, "uR");
-  var uT = gl.getUniformLocation(prog, "uT");
-  var uP = gl.getUniformLocation(prog, "uP");
-  var uM = gl.getUniformLocation(prog, "uM");
-  var puff = { x: 0.5, y: 0.5, s: 0 };
-  var mouse = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, e: 0 };
 
   function resize() {
-    var isMobile = window.innerWidth < 768;
-    var dpr = isMobile ? 0.85 : Math.min(window.devicePixelRatio || 1, 1.25);
-    canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
-    canvas.height = Math.max(240, Math.floor(window.innerHeight * dpr));
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    dpr = window.innerWidth < 768 ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var targetMotes = w < 640 ? 16 : 28;
+    if (!motes.length) {
+      for (var i = 0; i < targetMotes; i++) {
+        var m = {};
+        resetMote(m, true);
+        motes.push(m);
+      }
+    }
   }
 
-  function draw(ms) {
-    gl.uniform2f(uR, canvas.width, canvas.height);
-    gl.uniform1f(uT, ms / 1000);
-    gl.uniform3f(uP, puff.x, puff.y, puff.s);
-    gl.uniform3f(uM, mouse.x, mouse.y, mouse.e);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  function drawGrid() {
+    var step = w < 640 ? 32 : 40;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.028)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var x = (w % step) * 0.5; x < w; x += step) {
+      var px = Math.round(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, h);
+    }
+    for (var y = (h % step) * 0.5; y < h; y += step) {
+      var py = Math.round(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(w, py);
+    }
+    ctx.stroke();
+
+    // Soft radial fade mask over the grid edges
+    var mask = ctx.createRadialGradient(w * 0.5, h * 0.38, Math.min(w, h) * 0.12, w * 0.5, h * 0.45, Math.max(w, h) * 0.72);
+    mask.addColorStop(0, "rgba(6,7,10,0)");
+    mask.addColorStop(1, "rgba(6,7,10,0.92)");
+    ctx.fillStyle = mask;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  function drawWave(wave, tSec) {
+    var segs = w < 640 ? 18 : 28;
+    var dx = w / segs;
+    var base = h * wave.baseY;
+    var pts = [];
+    var mx = mouse.x * w;
+    var my = mouse.y * h;
+
+    for (var i = 0; i <= segs; i++) {
+      var x = i * dx;
+      var y = base +
+        Math.sin(x * wave.freq + tSec * wave.speed + wave.phase) * wave.amp +
+        Math.cos(x * wave.freq * 1.7 - tSec * wave.speed * 0.65 + wave.phase) * (wave.amp * 0.42);
+
+      if (mouse.energy > 0.01) {
+        var dist = Math.hypot(x - mx, y - my);
+        var infl = Math.exp(-(dist * dist) / (2 * 220 * 220)) * mouse.energy;
+        y += (my > y ? -1 : 1) * infl * 22;
+      }
+      pts.push({ x: x, y: y });
+    }
+
+    // Fill soft translucent ribbon body downward
+    var grad = ctx.createLinearGradient(0, base - wave.amp * 1.5, 0, Math.min(h, base + 260));
+    grad.addColorStop(0, wave.fillTop);
+    grad.addColorStop(1, wave.fillBot);
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (var j = 1; j < pts.length - 1; j++) {
+      var xc = (pts[j].x + pts[j + 1].x) * 0.5;
+      var yc = (pts[j].y + pts[j + 1].y) * 0.5;
+      ctx.quadraticCurveTo(pts[j].x, pts[j].y, xc, yc);
+    }
+    var last = pts[pts.length - 1];
+    ctx.lineTo(last.x, last.y);
+
+    ctx.strokeStyle = wave.rim;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  function render(nowMs) {
+    var tSec = nowMs * 0.001;
+
+    // Smooth pointer state
+    mouse.x += (mouse.tx - mouse.x) * 0.08;
+    mouse.y += (mouse.ty - mouse.y) * 0.08;
+    mouse.energy *= 0.96;
+    if (mouse.energy < 0.004) mouse.energy = 0;
+
+    // 1. Clean carbon base + studio top keylight
+    ctx.fillStyle = "#06070A";
+    ctx.fillRect(0, 0, w, h);
+
+    var topGlow = ctx.createRadialGradient(w * 0.5, -h * 0.12, 10, w * 0.5, h * 0.12, Math.max(w, h) * 0.72);
+    topGlow.addColorStop(0, "rgba(56,189,248,0.11)");
+    topGlow.addColorStop(0.45, "rgba(30,41,59,0.16)");
+    topGlow.addColorStop(1, "rgba(6,7,10,0)");
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Architectural coordinate grid
+    drawGrid();
+
+    // 3. Flowing silk-smoke ribbons
+    for (var i = 0; i < waves.length; i++) {
+      drawWave(waves[i], tSec);
+    }
+
+    // 4. Cursor ambient halo
+    if (mouse.energy > 0.01) {
+      var mx = mouse.x * w, my = mouse.y * h;
+      var halo = ctx.createRadialGradient(mx, my, 0, mx, my, 210);
+      halo.addColorStop(0, "rgba(56,189,248," + (0.09 * mouse.energy).toFixed(3) + ")");
+      halo.addColorStop(1, "rgba(56,189,248,0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(mx, my, 210, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Drifting micro-motes
+    for (var k = 0; k < motes.length; k++) {
+      var m = motes[k];
+      if (!reduce) {
+        m.phase += 0.014;
+        m.x += m.vx + Math.sin(m.phase) * 0.12;
+        m.y += m.vy;
+        if (m.y < -12) resetMote(m, false);
+      }
+      ctx.fillStyle = m.cyan
+        ? "rgba(125,211,252," + m.alpha.toFixed(3) + ")"
+        : "rgba(226,232,240," + (m.alpha * 0.8).toFixed(3) + ")";
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 6. Task completion ripple rings
+    for (var r = ripples.length - 1; r >= 0; r--) {
+      var rp = ripples[r];
+      rp.radius += 3.2;
+      rp.alpha *= 0.94;
+      if (rp.alpha < 0.01) {
+        ripples.splice(r, 1);
+        continue;
+      }
+      ctx.strokeStyle = "rgba(56,189,248," + rp.alpha.toFixed(3) + ")";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   window.__puff = function (x, y) {
-    puff.x = x / window.innerWidth;
-    puff.y = 1 - y / window.innerHeight;
-    puff.s = 1;
-    if (reduce) draw(24000);
+    if (reduce) return;
+    if (ripples.length > 8) ripples.shift();
+    ripples.push({ x: x, y: y, radius: 8, alpha: 0.55 });
   };
 
   window.addEventListener("pointermove", function (ev) {
     if (reduce) return;
     mouse.tx = ev.clientX / window.innerWidth;
-    mouse.ty = 1 - ev.clientY / window.innerHeight;
-    mouse.e = Math.min(1, mouse.e + 0.16);
+    mouse.ty = ev.clientY / window.innerHeight;
+    mouse.energy = Math.min(1, mouse.energy + 0.18);
   }, { passive: true });
 
   resize();
   window.addEventListener("resize", function () {
     resize();
-    if (reduce) draw(24000);
+    if (reduce) render(12000);
   });
 
-  var t0 = performance.now() - 24000;
-  var raf = 0;
-  function loop() {
-    puff.s *= 0.945;
-    if (puff.s < 0.005) puff.s = 0;
-    mouse.x += (mouse.tx - mouse.x) * 0.08;
-    mouse.y += (mouse.ty - mouse.y) * 0.08;
-    mouse.e *= 0.97;
-    if (mouse.e < 0.004) mouse.e = 0;
-    draw(performance.now() - t0);
-    raf = requestAnimationFrame(loop);
-  }
-
   if (reduce) {
-    draw(24000);
+    render(12000);
   } else {
-    loop();
+    var raf = 0;
+    function tick(ts) {
+      render(ts);
+      raf = requestAnimationFrame(tick);
+    }
+    raf = requestAnimationFrame(tick);
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) { cancelAnimationFrame(raf); raf = 0; }
-      else if (!raf) { loop(); }
+      else if (!raf) { raf = requestAnimationFrame(tick); }
     });
   }
 })();
