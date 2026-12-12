@@ -524,25 +524,56 @@ h1,h2,h3,p{margin:0}
   .tool-btn{padding:7px 10px;font-size:11.5px}
 }
 @media (max-width:640px){
-  .topbar-inner{padding:10px 14px;gap:8px}
-  .brand-mark{width:30px;height:30px;font-size:15px}
-  .brand-copy strong{font-size:15px}
-  #app{padding:14px 12px 96px;gap:14px}
-  .panel{padding:14px 14px;border-radius:12px}
+  .topbar-inner{padding:8px 14px;gap:8px;flex-wrap:nowrap}
+  .brand-mark{width:28px;height:28px;font-size:14px;border-radius:8px}
+  .brand-copy strong{font-size:14.5px}
+  .brand-copy small{display:none}
+  .topbar-tools{gap:6px}
+  .tool-btn{padding:6px 10px;font-size:11px}
+
+  #app{padding:12px 12px 96px;gap:12px}
+  .hero-header,.stack{gap:12px}
+  .panel{padding:13px 14px;border-radius:12px}
+
+  .overview-grid{gap:10px}
+  .spotlight{gap:10px}
+  .spot-name{font-size:21px}
+  .spot-meta{font-size:12px}
+  .cd-box{min-width:40px;padding:6px 4px;border-radius:8px}
+  .cd-box strong{font-size:15px}
+  .cd-box span{font-size:9px}
+  .readiness-card{gap:8px}
+  .readiness-top h2{font-size:28px}
+
+  .exam-strip{grid-template-columns:repeat(6,minmax(112px,1fr));gap:8px}
+  .ex-pill{padding:9px 10px}
+
+  .today-controls{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;width:100%;padding-bottom:2px}
+  .today-controls::-webkit-scrollbar{display:none}
+  .today-controls>*{flex-shrink:0}
+  .hero h2{font-size:38px}
+
+  .cal-compact-bar{padding:8px 12px;gap:6px}
+  .cal-compact-bar .readiness-stats{display:none}
+  .cal-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;width:100%;padding-bottom:2px}
+  .cal-filters::-webkit-scrollbar{display:none}
+  .filter-pill{flex-shrink:0;padding:6px 11px}
+  .cal-legend{display:none}
+
+  .cal-month-head h3{font-size:24px}
   .cal-grid,.cal-weekdays{gap:4px}
-  .cal-cell{min-height:60px;padding:5px 4px;border-radius:7px}
+  .cal-cell{min-height:54px;padding:5px 4px;border-radius:8px;gap:4px}
+  .cal-num{font-size:15px}
   .cal-today-badge{display:none}
-  .cal-chip{font-size:8.5px;padding:2px 3px;line-height:1.15;overflow-wrap:normal;word-break:normal}
-  .cal-chip b{margin-right:0;display:block;font-size:8.5px}
-  .cal-chip:not(.ex){font-size:0;padding:2px 3px}
-  .cal-chip:not(.ex) b{font-size:8.5px}
+  .cal-tags{flex-direction:row;flex-wrap:wrap;align-content:flex-start;gap:3px}
+  .cal-chip:not(.ex){width:10px;height:4px;padding:0;border:0;border-radius:99px;background:var(--c);font-size:0;overflow:hidden}
+  .cal-chip:not(.ex) b{display:none}
+  .cal-chip.ex{width:100%;font-size:8.5px;padding:1.5px 3px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:4px}
+  .cal-chip.ex .ex-pfx{display:none}
+
   .modal-backdrop{padding:0;align-items:end}
   .modal-card{width:100%;max-height:92dvh;border-radius:18px 18px 0 0;padding:18px 16px max(20px,env(safe-area-inset-bottom,0px))}
   .focus-clock{font-size:48px}
-  .hero h2{font-size:40px}
-  .spot-name{font-size:24px}
-  .cd-box{min-width:42px;padding:6px 5px}
-  .cd-box strong{font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){
   .bar i,.panel,.day,.dayrow,.cal-cell,#view>.stack{transition:none;animation:none}

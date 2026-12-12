@@ -570,7 +570,7 @@
       if (isNow) h += '<span class="cal-today-badge">Today</span>';
       else if (dc[1] > 0 && dc[0] === dc[1]) h += '<span class="cal-done-badge" title="All tasks done">✓</span>';
       h += '</div><div class="cal-tags">';
-      if (ex) h += '<span class="cal-chip ex s-' + ex + '">Exam · ' + ex + '</span>';
+      if (ex) h += '<span class="cal-chip ex s-' + ex + '"><span class="ex-pfx">Exam · </span>' + ex + '</span>';
       items.forEach(function (it) {
         if (flt !== "ALL" && it.s !== flt) return;
         if (it.k === "unit") {
