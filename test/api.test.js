@@ -99,6 +99,39 @@ test("Full-stack API CRUD, editable plan, focus sync, settings, auth lock & Redi
     const delRes = await fetch(`${base}/api/tasks/${taskId}`, { method: "DELETE", headers: authHeaders }).then((r) => r.json());
     assert.equal(delRes.state.customTasks.length, 0);
 
+    // 5b. Production To-Do CRUD + Subtasks + Clear Completed
+    const createTodoRes = await fetch(`${base}/api/todos`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        title: "Master AVL Rotations",
+        subject: "DSA",
+        priority: "P1",
+        dueDate: "2026-12-20",
+        notes: "LL, RR, LR, RL cases",
+        subtasks: [{ id: "s1", title: "Practice LR rotation", done: false }]
+      })
+    }).then((r) => r.json());
+    assert.equal(createTodoRes.todo.priority, "P1");
+    assert.equal(createTodoRes.todo.subtasks.length, 1);
+    const todoId = createTodoRes.todo.id;
+
+    const patchTodoRes = await fetch(`${base}/api/todos/${todoId}`, {
+      method: "PATCH",
+      headers: authHeaders,
+      body: JSON.stringify({ done: true, priority: "P2", subtasks: [{ id: "s1", title: "Practice LR rotation", done: true }] })
+    }).then((r) => r.json());
+    assert.equal(patchTodoRes.todo.done, true);
+    assert.equal(patchTodoRes.todo.subtasks[0].done, true);
+
+    const clearTodosRes = await fetch(`${base}/api/todos/clear-completed`, {
+      method: "POST",
+      headers: authHeaders,
+      body: "{}"
+    }).then((r) => r.json());
+    assert.equal(clearTodosRes.cleared, 1);
+    assert.equal(clearTodosRes.state.todos.length, 0);
+
     // 6. Synced live Focus Mode + Focus session logging + settings
     const focusRes = await fetch(`${base}/api/focus`, {
       method: "PUT",
@@ -130,8 +163,9 @@ test("Full-stack API CRUD, editable plan, focus sync, settings, auth lock & Redi
     assert.ok(html.includes('id="auth-gate"'));
     const todayIdx = html.indexOf('href="#today"');
     const calIdx = html.indexOf('href="#calendar"');
+    const todoIdx = html.indexOf('href="#todo"');
     const subjIdx = html.indexOf('href="#subjects"');
-    assert.ok(todayIdx > 0 && calIdx > todayIdx && subjIdx > calIdx);
+    assert.ok(todayIdx > 0 && calIdx > todayIdx && todoIdx > calIdx && subjIdx > todoIdx);
 
     // 8. Vercel adapter + JSON fallback + Cloud Redis REST mock
     const vercelHandler = require("../api/index.js");

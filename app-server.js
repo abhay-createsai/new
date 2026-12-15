@@ -254,6 +254,44 @@ function createAppHandler(options = {}) {
         return sendJson(res, 200, { ok: true, state: await db.getState() });
       }
 
+      if (pathname === "/api/todos" && method === "POST") {
+        const body = await readJsonBody(req);
+        const title = String(body.title || "").trim();
+        if (!title) return sendJson(res, 400, { error: "To-Do title is required" });
+        const subject = body.subject && (body.subject === "General" || syllabus.SUBJ[body.subject]) ? body.subject : "General";
+        const todo = await db.addTodo({
+          title,
+          notes: body.notes || "",
+          subject,
+          priority: body.priority || "P2",
+          dueDate: body.dueDate || "",
+          subtasks: body.subtasks || []
+        });
+        return sendJson(res, 201, { ok: true, todo, state: await db.getState() });
+      }
+
+      if (pathname === "/api/todos/clear-completed" && method === "POST") {
+        const cleared = await db.clearCompletedTodos();
+        return sendJson(res, 200, { ok: true, cleared, state: await db.getState() });
+      }
+
+      if (pathname.startsWith("/api/todos/") && (method === "PATCH" || method === "DELETE")) {
+        const id = Number(pathname.slice("/api/todos/".length));
+        if (!Number.isInteger(id) || id <= 0) return sendJson(res, 400, { error: "Invalid todo id" });
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (body.subject && body.subject !== "General" && !syllabus.SUBJ[body.subject]) {
+            return sendJson(res, 400, { error: "Invalid subject" });
+          }
+          const todo = await db.updateTodo(id, body);
+          if (!todo) return sendJson(res, 404, { error: "To-Do not found" });
+          return sendJson(res, 200, { ok: true, todo, state: await db.getState() });
+        }
+        const deleted = await db.deleteTodo(id);
+        if (!deleted) return sendJson(res, 404, { error: "To-Do not found" });
+        return sendJson(res, 200, { ok: true, state: await db.getState() });
+      }
+
       if (pathname === "/api/focus" && (method === "PUT" || method === "DELETE")) {
         if (method === "DELETE") {
           await db.setActiveFocus(null);

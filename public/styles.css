@@ -506,6 +506,71 @@ h1,h2,h3,p{margin:0}
   background:var(--c);box-shadow:0 4px 14px color-mix(in srgb,var(--c) 35%,transparent);
 }
 
+/* ---------- Production To-Do List Page ---------- */
+.todo-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.todo-kpi{display:flex;flex-direction:column;gap:4px;padding:14px 16px}
+.todo-kpi strong{font:700 32px/1 var(--display);color:var(--fg)}
+.todo-kpi.p1 strong{color:#FDA4AF}
+.todo-kpi.soon strong{color:#7DD3FC}
+.todo-kpi.done strong{color:var(--ok)}
+
+.todo-composer{padding:16px 18px}
+.todo-add-form{display:flex;flex-direction:column;gap:10px}
+.todo-add-main{display:flex;gap:8px;flex-wrap:wrap}
+.todo-title-input{flex:1 1 260px}
+.todo-add-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+.todo-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.todo-search{flex:1 1 240px}
+.todo-filter-bars{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+
+.todo-list{display:flex;flex-direction:column;gap:10px}
+.todo-card{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.todo-card.is-done{opacity:.68}
+.todo-main{display:flex;align-items:flex-start;gap:12px}
+.todo-check-wrap{position:relative;display:inline-flex;cursor:pointer;margin-top:2px}
+.todo-check-wrap input{position:absolute;opacity:0;width:1px;height:1px}
+.todo-box{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--muted);display:grid;place-items:center;transition:background-color .14s ease,border-color .14s ease}
+.todo-check-wrap input:checked + .todo-box{background:var(--c,var(--accent));border-color:var(--c,var(--accent))}
+.todo-check-wrap input:checked + .todo-box::after{content:"";width:5px;height:9px;border:solid #050608;border-width:0 2.2px 2.2px 0;transform:rotate(45deg) translate(-1px,-1px)}
+
+.todo-body{flex:1 1 auto;min-width:0;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.todo-title{font-size:15px;font-weight:600;color:var(--fg);overflow-wrap:anywhere}
+.todo-card.is-done .todo-title{text-decoration:line-through;color:var(--dim)}
+.todo-meta-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+.pri-pill{
+  font:700 10.5px/1 var(--mono);padding:4px 7px;border-radius:5px;letter-spacing:.04em;
+}
+.pri-pill.p1{background:rgba(244,63,94,.16);color:#FDA4AF;border:1px solid rgba(244,63,94,.36)}
+.pri-pill.p2{background:rgba(56,189,248,.14);color:#7DD3FC;border:1px solid rgba(56,189,248,.34)}
+.pri-pill.p3{background:rgba(148,163,184,.14);color:#CBD5E1;border:1px solid rgba(148,163,184,.28)}
+
+.due-pill,.sub-pill{
+  font-size:11.5px;font-weight:600;padding:3px 8px;border-radius:5px;
+  background:rgba(255,255,255,.05);color:var(--muted);border:1px solid var(--line);
+}
+.due-pill.overdue{background:rgba(244,63,94,.14);color:#FCA5A5;border-color:rgba(244,63,94,.32)}
+.due-pill.today{background:rgba(56,189,248,.14);color:#7DD3FC;border-color:rgba(56,189,248,.32)}
+.due-pill.soon{background:rgba(251,191,36,.12);color:#FDE68A;border-color:rgba(251,191,36,.3)}
+
+.todo-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+
+.todo-drawer{
+  margin-left:32px;padding-top:10px;border-top:1px solid var(--line);
+  display:flex;flex-direction:column;gap:10px;
+}
+.todo-notes{font-size:13px;color:var(--muted);white-space:pre-wrap;line-height:1.45}
+.subtask-list{display:flex;flex-direction:column;gap:6px}
+.subtask-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0}
+.subtask-row label{display:flex;align-items:center;gap:9px;cursor:pointer;flex:1;min-width:0;font-size:13.5px}
+.subtask-row input[type="checkbox"]{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
+.subtask-row.done label span{text-decoration:line-through;color:var(--dim)}
+.subtask-form{display:flex;gap:8px;flex-wrap:wrap}
+
+.todo-edit-form{display:flex;flex-direction:column;gap:10px}
+.todo-edit-row{display:flex;gap:8px;flex-wrap:wrap}
+
 /* ---------- Modals (Focus Mode & EOD Summary) ---------- */
 .modal-backdrop{
   position:fixed;inset:0;z-index:50;padding:20px;
@@ -664,6 +729,13 @@ h1,h2,h3,p{margin:0}
   .modal-backdrop{padding:0;align-items:end}
   .modal-card{width:100%;max-height:92dvh;border-radius:18px 18px 0 0;padding:18px 16px max(20px,env(safe-area-inset-bottom,0px))}
   .focus-clock{font-size:48px}
+  .todo-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .todo-main{flex-wrap:wrap}
+  .todo-actions{width:100%;justify-content:flex-end;padding-left:32px}
+  .todo-drawer{margin-left:0}
+  .todo-filter-bars .seg-pills{width:100%;overflow-x:auto;scrollbar-width:none}
+  .todo-filter-bars .seg-pills::-webkit-scrollbar{display:none}
+  .todo-filter-bars .seg-pill{flex-shrink:0}
 }
 @media (prefers-reduced-motion:reduce){
   .bar i,.panel,.day,.dayrow,.cal-cell,#view>.stack{transition:none;animation:none}

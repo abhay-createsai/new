@@ -31,11 +31,25 @@ function emptyStore() {
     customPlans: {},
     customTasks: [],
     nextTaskId: 1,
+    todos: [],
+    nextTodoId: 1,
     sessions: [],
     nextSessionId: 1,
     activeFocus: defaultFocus(),
     settings: { email: "", notifyTime: "21:30", notifyEnabled: false }
   };
+}
+
+function normalizeSubtasks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((s) => s && typeof s.title === "string" && s.title.trim())
+    .slice(0, 30)
+    .map((s, idx) => ({
+      id: String(s.id || `st_${Date.now()}_${idx}`),
+      title: s.title.trim().slice(0, 140),
+      done: Boolean(s.done)
+    }));
 }
 
 function formatState(store) {
@@ -54,6 +68,10 @@ function formatState(store) {
     notes: { ...(store.notes || {}) },
     customPlans: { ...(store.customPlans || {}) },
     customTasks: (store.customTasks || []).map((t) => ({ ...t })),
+    todos: (store.todos || []).map((td) => ({
+      ...td,
+      subtasks: Array.isArray(td.subtasks) ? td.subtasks.map((s) => ({ ...s })) : []
+    })),
     sessions: (store.sessions || []).slice(0, 120),
     activeFocus: { ...defaultFocus(), ...(store.activeFocus || {}) },
     settings: { email: "", notifyTime: "21:30", notifyEnabled: false, ...(store.settings || {}) },
@@ -152,6 +170,58 @@ function applyStoreOps(getStore, saveStore, engineName) {
         return store.customTasks.length !== before;
       });
     },
+    async addTodo(payload) {
+      const cleanTitle = String((payload && payload.title) || "").trim().slice(0, 180);
+      if (!cleanTitle) return null;
+      return mutate((store) => {
+        const now = new Date().toISOString();
+        const todo = {
+          id: store.nextTodoId++,
+          title: cleanTitle,
+          notes: String((payload && payload.notes) || "").trim().slice(0, 800),
+          subject: String((payload && payload.subject) || "General"),
+          priority: ["P1", "P2", "P3"].includes(payload && payload.priority) ? payload.priority : "P2",
+          dueDate: String((payload && payload.dueDate) || "").slice(0, 10),
+          done: false,
+          subtasks: normalizeSubtasks(payload && payload.subtasks),
+          position: store.todos.length,
+          createdAt: now,
+          updatedAt: now
+        };
+        store.todos.unshift(todo);
+        return { ...todo, subtasks: todo.subtasks.map((s) => ({ ...s })) };
+      });
+    },
+    async updateTodo(id, patch) {
+      return mutate((store) => {
+        const td = store.todos.find((x) => x.id === id);
+        if (!td) return null;
+        if (typeof patch.title === "string" && patch.title.trim()) td.title = patch.title.trim().slice(0, 180);
+        if (typeof patch.notes === "string") td.notes = patch.notes.trim().slice(0, 800);
+        if (typeof patch.subject === "string" && patch.subject.trim()) td.subject = patch.subject.trim();
+        if (["P1", "P2", "P3"].includes(patch.priority)) td.priority = patch.priority;
+        if (typeof patch.dueDate === "string") td.dueDate = patch.dueDate.slice(0, 10);
+        if (typeof patch.done === "boolean") td.done = patch.done;
+        if (Array.isArray(patch.subtasks)) td.subtasks = normalizeSubtasks(patch.subtasks);
+        if (Number.isFinite(Number(patch.position))) td.position = Number(patch.position);
+        td.updatedAt = new Date().toISOString();
+        return { ...td, subtasks: td.subtasks.map((s) => ({ ...s })) };
+      });
+    },
+    async deleteTodo(id) {
+      return mutate((store) => {
+        const before = store.todos.length;
+        store.todos = store.todos.filter((x) => x.id !== id);
+        return store.todos.length !== before;
+      });
+    },
+    async clearCompletedTodos() {
+      return mutate((store) => {
+        const before = store.todos.length;
+        store.todos = store.todos.filter((x) => !x.done);
+        return before - store.todos.length;
+      });
+    },
     async addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
       const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
       const note = String(taskNote || "").trim().slice(0, 160);
@@ -218,6 +288,26 @@ function applyStoreOps(getStore, saveStore, engineName) {
                 title: String(t.title),
                 done: Boolean(t.done),
                 createdAt: t.createdAt || new Date().toISOString()
+              });
+            }
+          }
+        }
+        if (Array.isArray(snap.todos)) {
+          for (const td of snap.todos) {
+            if (td && td.title) {
+              const now = new Date().toISOString();
+              store.todos.push({
+                id: store.nextTodoId++,
+                title: String(td.title).slice(0, 180),
+                notes: String(td.notes || "").slice(0, 800),
+                subject: String(td.subject || "General"),
+                priority: ["P1", "P2", "P3"].includes(td.priority) ? td.priority : "P2",
+                dueDate: String(td.dueDate || "").slice(0, 10),
+                done: Boolean(td.done),
+                subtasks: normalizeSubtasks(td.subtasks),
+                position: Number(td.position) || 0,
+                createdAt: td.createdAt || now,
+                updatedAt: td.updatedAt || now
               });
             }
           }
@@ -362,6 +452,19 @@ function createDatabase(dbPath) {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         state_json TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS todos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT 'General',
+        priority TEXT NOT NULL DEFAULT 'P2',
+        due_date TEXT NOT NULL DEFAULT '',
+        done INTEGER NOT NULL DEFAULT 0,
+        subtasks_json TEXT NOT NULL DEFAULT '[]',
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
   } catch {
     return createJsonDatabase(dbPath.replace(/\.db$/i, ".json"));
@@ -416,6 +519,32 @@ function createDatabase(dbPath) {
     ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json
   `);
 
+  const stmtAllTodos = db.prepare(`SELECT id, title, notes, subject, priority, due_date AS dueDate, done, subtasks_json AS subtasksJson, position, created_at AS createdAt, updated_at AS updatedAt FROM todos ORDER BY id DESC`);
+  const stmtGetTodo = db.prepare(`SELECT id, title, notes, subject, priority, due_date AS dueDate, done, subtasks_json AS subtasksJson, position, created_at AS createdAt, updated_at AS updatedAt FROM todos WHERE id = ?`);
+  const stmtInsertTodo = db.prepare(`INSERT INTO todos (title, notes, subject, priority, due_date, done, subtasks_json, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`);
+  const stmtUpdateTodo = db.prepare(`UPDATE todos SET title = ?, notes = ?, subject = ?, priority = ?, due_date = ?, done = ?, subtasks_json = ?, position = ?, updated_at = ? WHERE id = ?`);
+  const stmtDeleteTodo = db.prepare(`DELETE FROM todos WHERE id = ?`);
+  const stmtClearTodos = db.prepare(`DELETE FROM todos WHERE done = 1`);
+
+  function mapTodoRow(r) {
+    if (!r) return null;
+    let subtasks = [];
+    try { subtasks = JSON.parse(r.subtasksJson || "[]"); } catch {}
+    return {
+      id: r.id,
+      title: r.title,
+      notes: r.notes || "",
+      subject: r.subject || "General",
+      priority: r.priority || "P2",
+      dueDate: r.dueDate || "",
+      done: Boolean(r.done),
+      subtasks: normalizeSubtasks(subtasks),
+      position: r.position || 0,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt
+    };
+  }
+
   let localVersion = 1;
   let localUpdatedAt = new Date().toISOString();
   function touch() {
@@ -461,10 +590,12 @@ function createDatabase(dbPath) {
       try { activeFocus = { ...activeFocus, ...JSON.parse(fRow.state_json) }; } catch {}
     }
 
+    const todos = stmtAllTodos.all().map(mapTodoRow);
+
     return {
       version: localVersion,
       updatedAt: localUpdatedAt,
-      done, notes, customPlans, customTasks, sessions, activeFocus, settings,
+      done, notes, customPlans, customTasks, todos, sessions, activeFocus, settings,
       focusStats: { totalMinutes, minutesBySubject, minutesByDay }
     };
   }
@@ -541,6 +672,50 @@ function createDatabase(dbPath) {
     return ok;
   }
 
+  function addTodo(payload) {
+    const cleanTitle = String((payload && payload.title) || "").trim().slice(0, 180);
+    if (!cleanTitle) return null;
+    const now = new Date().toISOString();
+    const notes = String((payload && payload.notes) || "").trim().slice(0, 800);
+    const subject = String((payload && payload.subject) || "General");
+    const priority = ["P1", "P2", "P3"].includes(payload && payload.priority) ? payload.priority : "P2";
+    const dueDate = String((payload && payload.dueDate) || "").slice(0, 10);
+    const subtasks = normalizeSubtasks(payload && payload.subtasks);
+    const pos = stmtAllTodos.all().length;
+    const info = stmtInsertTodo.run(cleanTitle, notes, subject, priority, dueDate, JSON.stringify(subtasks), pos, now, now);
+    touch();
+    return mapTodoRow(stmtGetTodo.get(info.lastInsertRowid));
+  }
+
+  function updateTodo(id, patch) {
+    const cur = mapTodoRow(stmtGetTodo.get(id));
+    if (!cur) return null;
+    const title = typeof patch.title === "string" && patch.title.trim() ? patch.title.trim().slice(0, 180) : cur.title;
+    const notes = typeof patch.notes === "string" ? patch.notes.trim().slice(0, 800) : cur.notes;
+    const subject = typeof patch.subject === "string" && patch.subject.trim() ? patch.subject.trim() : cur.subject;
+    const priority = ["P1", "P2", "P3"].includes(patch.priority) ? patch.priority : cur.priority;
+    const dueDate = typeof patch.dueDate === "string" ? patch.dueDate.slice(0, 10) : cur.dueDate;
+    const done = typeof patch.done === "boolean" ? (patch.done ? 1 : 0) : (cur.done ? 1 : 0);
+    const subtasks = Array.isArray(patch.subtasks) ? normalizeSubtasks(patch.subtasks) : cur.subtasks;
+    const position = Number.isFinite(Number(patch.position)) ? Number(patch.position) : cur.position;
+    const now = new Date().toISOString();
+    stmtUpdateTodo.run(title, notes, subject, priority, dueDate, done, JSON.stringify(subtasks), position, now, id);
+    touch();
+    return mapTodoRow(stmtGetTodo.get(id));
+  }
+
+  function deleteTodo(id) {
+    const ok = stmtDeleteTodo.run(id).changes > 0;
+    if (ok) touch();
+    return ok;
+  }
+
+  function clearCompletedTodos() {
+    const changes = stmtClearTodos.run().changes;
+    if (changes > 0) touch();
+    return changes;
+  }
+
   function addSession(subject, durationMin, dayIdx = 0, taskNote = "") {
     const mins = Math.max(1, Math.min(360, Math.round(Number(durationMin) || 0)));
     const note = String(taskNote || "").trim().slice(0, 160);
@@ -585,6 +760,14 @@ function createDatabase(dbPath) {
           if (Array.isArray(snap.customPlans[idx])) stmtUpsertPlan.run(Number(idx), JSON.stringify(snap.customPlans[idx]), now);
         }
       }
+      if (Array.isArray(snap.todos)) {
+        for (const td of snap.todos) {
+          if (td && td.title) {
+            const created = addTodo(td);
+            if (created && td.done) updateTodo(created.id, { done: true });
+          }
+        }
+      }
       if (Array.isArray(snap.customTasks)) {
         for (const t of snap.customTasks) {
           if (t && t.title) {
@@ -611,7 +794,8 @@ function createDatabase(dbPath) {
     engine: process.env.VERCEL ? "ephemeral-tmp" : "sqlite",
     persistent: !process.env.VERCEL,
     getState, setProgressBatch, importProgressMap, saveNote, saveDayPlan, resetDayPlan,
-    addTask, updateTask, deleteTask, addSession, setActiveFocus, saveSettings, restoreSnapshot,
+    addTask, updateTask, deleteTask, addTodo, updateTodo, deleteTodo, clearCompletedTodos,
+    addSession, setActiveFocus, saveSettings, restoreSnapshot,
     close: () => db.close()
   };
 }

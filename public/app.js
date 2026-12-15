@@ -21,7 +21,9 @@
     notes: {},
     customPlans: {},
     customTasks: [],
+    todos: [],
     sessions: [],
+    activeFocus: null,
     settings: { email: "", notifyTime: "21:30", notifyEnabled: false },
     focusStats: { totalMinutes: 0, minutesBySubject: {}, minutesByDay: {} }
   };
@@ -30,6 +32,13 @@
     day: 0,
     calFilter: "ALL",
     todayFilter: "all", // all | left | done
+    todoFilter: "active", // active | all | p1 | soon | done
+    todoSubject: "ALL",
+    todoSort: "priority", // priority | due | newest
+    todoSearch: "",
+    expandedTodoId: null,
+    editingTodoId: null,
+    composerNotesOpen: false,
     editingPlan: false,
     online: true,
     persistent: false,
@@ -260,6 +269,68 @@
       showToast("Goal removed");
     } catch (e) {
       setSyncPill(false);
+    }
+  }
+
+  async function createTodo(payload) {
+    ui.mutating = true;
+    try {
+      var data = await api("/api/todos", { method: "POST", body: JSON.stringify(payload) });
+      applyState(data.state);
+      setSyncPill(true);
+      render();
+      showToast("Task added to To-Do list");
+    } catch (e) {
+      setSyncPill(false);
+      showToast("Could not add task");
+    } finally {
+      ui.mutating = false;
+    }
+  }
+
+  async function patchTodo(id, patch) {
+    ui.mutating = true;
+    try {
+      var data = await api("/api/todos/" + id, { method: "PATCH", body: JSON.stringify(patch) });
+      applyState(data.state);
+      setSyncPill(true);
+      render();
+    } catch (e) {
+      setSyncPill(false);
+    } finally {
+      ui.mutating = false;
+    }
+  }
+
+  async function removeTodo(id) {
+    ui.mutating = true;
+    try {
+      var data = await api("/api/todos/" + id, { method: "DELETE" });
+      if (ui.expandedTodoId === id) ui.expandedTodoId = null;
+      if (ui.editingTodoId === id) ui.editingTodoId = null;
+      applyState(data.state);
+      setSyncPill(true);
+      render();
+      showToast("Task deleted");
+    } catch (e) {
+      setSyncPill(false);
+    } finally {
+      ui.mutating = false;
+    }
+  }
+
+  async function clearCompletedTodos() {
+    ui.mutating = true;
+    try {
+      var data = await api("/api/todos/clear-completed", { method: "POST", body: "{}" });
+      applyState(data.state);
+      setSyncPill(true);
+      render();
+      showToast("Cleared completed tasks");
+    } catch (e) {
+      setSyncPill(false);
+    } finally {
+      ui.mutating = false;
     }
   }
 
@@ -1206,10 +1277,226 @@
     }, 30000);
   }
 
+  /* ---------- To-Do List Page ---------- */
+  function todoDueMeta(dueDate, isDone) {
+    if (!dueDate) return null;
+    var parts = dueDate.split("-");
+    if (parts.length !== 3) return null;
+    var dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    var diff = daysBetween(new Date(), dt);
+    if (isDone) return { text: fmt(dt), cls: "muted" };
+    if (diff < 0) return { text: "Overdue · " + fmt(dt), cls: "overdue" };
+    if (diff === 0) return { text: "Due Today", cls: "today" };
+    if (diff === 1) return { text: "Tomorrow", cls: "soon" };
+    return { text: fmt(dt), cls: "" };
+  }
+
+  function filteredTodos() {
+    var all = (dbState.todos || []).slice();
+    var q = (ui.todoSearch || "").trim().toLowerCase();
+    var priRank = { P1: 1, P2: 2, P3: 3 };
+    var nowMidnight = midnight(new Date()).getTime();
+
+    var list = all.filter(function (td) {
+      if (ui.todoFilter === "active" && td.done) return false;
+      if (ui.todoFilter === "done" && !td.done) return false;
+      if (ui.todoFilter === "p1" && (td.done || td.priority !== "P1")) return false;
+      if (ui.todoFilter === "soon") {
+        if (td.done || !td.dueDate) return false;
+        var p = td.dueDate.split("-");
+        var dt = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getTime();
+        if (dt - nowMidnight > 2 * 864e5) return false;
+      }
+      if (ui.todoSubject !== "ALL" && td.subject !== ui.todoSubject) return false;
+      if (q) {
+        var hay = (td.title + " " + (td.notes || "") + " " + (td.subtasks || []).map(function (s) { return s.title; }).join(" ")).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    list.sort(function (a, b) {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      if (ui.todoSort === "due") {
+        var da = a.dueDate || "9999-12-31";
+        var db = b.dueDate || "9999-12-31";
+        if (da !== db) return da < db ? -1 : 1;
+        return (priRank[a.priority] || 2) - (priRank[b.priority] || 2);
+      }
+      if (ui.todoSort === "newest") {
+        return (b.id || 0) - (a.id || 0);
+      }
+      var pa = priRank[a.priority] || 2;
+      var pb = priRank[b.priority] || 2;
+      if (pa !== pb) return pa - pb;
+      var da2 = a.dueDate || "9999-12-31";
+      var db2 = b.dueDate || "9999-12-31";
+      if (da2 !== db2) return da2 < db2 ? -1 : 1;
+      return (b.id || 0) - (a.id || 0);
+    });
+    return list;
+  }
+
+  function renderTodoCardsHtml() {
+    var list = filteredTodos();
+    if (!list.length) {
+      return '<div class="panel todo-empty"><p style="color:var(--muted)">No tasks match this filter. Add a task above or switch filter pills.</p></div>';
+    }
+    return list.map(function (td) {
+      var subs = td.subtasks || [];
+      var subDone = subs.filter(function (s) { return s.done; }).length;
+      var due = todoDueMeta(td.dueDate, td.done);
+      var isExp = ui.expandedTodoId === td.id;
+      var isEdit = ui.editingTodoId === td.id;
+      var subjCls = td.subject && td.subject !== "General" ? "s-" + td.subject : "";
+
+      var h = '<article class="panel todo-card ' + subjCls + (td.done ? " is-done" : "") + '">';
+      if (isEdit) {
+        h += '<form class="todo-edit-form" data-form="edittodo" data-id="' + td.id + '">' +
+          '<input class="input" type="text" name="title" value="' + esc(td.title) + '" maxlength="180" required>' +
+          '<div class="todo-edit-row">' +
+            '<select class="select" name="subject">' +
+              '<option value="General"' + (td.subject === "General" ? " selected" : "") + '>General</option>' +
+              ORDER.map(function (s) { return '<option value="' + s + '"' + (td.subject === s ? " selected" : "") + '>' + s + '</option>'; }).join("") +
+            '</select>' +
+            '<select class="select" name="priority">' +
+              '<option value="P1"' + (td.priority === "P1" ? " selected" : "") + '>P1 · Urgent</option>' +
+              '<option value="P2"' + (td.priority === "P2" ? " selected" : "") + '>P2 · Normal</option>' +
+              '<option value="P3"' + (td.priority === "P3" ? " selected" : "") + '>P3 · Low</option>' +
+            '</select>' +
+            '<input class="input" type="date" name="dueDate" value="' + esc(td.dueDate || "") + '" style="flex:0 1 155px">' +
+          '</div>' +
+          '<textarea class="textarea" name="notes" placeholder="Notes or checklist details..." style="min-height:70px;margin-top:0">' + esc(td.notes || "") + '</textarea>' +
+          '<div class="foot" style="margin-top:4px">' +
+            '<button type="submit" class="btn primary sm">Save Changes</button>' +
+            '<button type="button" class="btn sm" data-act="canceltodoedit">Cancel</button>' +
+          '</div>' +
+        '</form></article>';
+        return h;
+      }
+
+      h += '<div class="todo-main">';
+      h += '<label class="todo-check-wrap"><input type="checkbox" data-todo-toggle="' + td.id + '"' + (td.done ? " checked" : "") + '><span class="box todo-box"></span></label>';
+      h += '<div class="todo-body" data-act="toggletodoexp" data-id="' + td.id + '">';
+      h += '<div class="todo-title-row"><span class="todo-title">' + esc(td.title) + '</span></div>';
+      h += '<div class="todo-meta-row">' +
+        '<span class="pri-pill ' + td.priority.toLowerCase() + '">' + td.priority + '</span>' +
+        '<span class="tag ' + subjCls + '">' + esc(td.subject || "General") + '</span>';
+      if (due) h += '<span class="due-pill ' + due.cls + '">' + esc(due.text) + '</span>';
+      if (subs.length) h += '<span class="sub-pill">' + subDone + '/' + subs.length + ' subtasks</span>';
+      if (td.notes) h += '<span class="sub-pill">Has note</span>';
+      h += '</div></div>';
+
+      h += '<div class="todo-actions">' +
+        '<button type="button" class="btn sm" data-act="startfocus" data-s="' + esc(td.subject !== "General" ? td.subject : "DS") + '" data-note="' + esc(td.title) + '" title="Focus on this task">Focus</button>' +
+        '<button type="button" class="btn sm" data-act="toggletodoexp" data-id="' + td.id + '" title="Subtasks & Notes">' + (isExp ? "Hide" : "Steps") + '</button>' +
+        '<button type="button" class="btn sm" data-act="edittodo" data-id="' + td.id + '">Edit</button>' +
+        '<button type="button" class="btn danger" data-act="deltodo" data-id="' + td.id + '" aria-label="Delete task">✕</button>' +
+      '</div></div>';
+
+      if (isExp) {
+        h += '<div class="todo-drawer">';
+        if (td.notes) h += '<p class="todo-notes">' + esc(td.notes) + '</p>';
+        if (subs.length) {
+          h += '<div class="subtask-list">';
+          subs.forEach(function (st) {
+            h += '<div class="subtask-row' + (st.done ? " done" : "") + '">' +
+              '<label><input type="checkbox" data-subtask-toggle="' + td.id + ':' + esc(st.id) + '"' + (st.done ? " checked" : "") + '><span>' + esc(st.title) + '</span></label>' +
+              '<button type="button" class="btn danger" data-act="delsubtask" data-id="' + td.id + '" data-st="' + esc(st.id) + '" aria-label="Remove subtask">✕</button>' +
+            '</div>';
+          });
+          h += '</div>';
+        }
+        h += '<form class="subtask-form" data-form="addsubtask" data-id="' + td.id + '">' +
+          '<input class="input" type="text" name="title" placeholder="Add subtask step..." maxlength="140" required>' +
+          '<button type="submit" class="btn sm primary">+ Step</button>' +
+        '</form></div>';
+      }
+
+      h += '</article>';
+      return h;
+    }).join("");
+  }
+
+  function viewTodo() {
+    var all = dbState.todos || [];
+    var total = all.length;
+    var doneCnt = all.filter(function (t) { return t.done; }).length;
+    var openCnt = total - doneCnt;
+    var p1Cnt = all.filter(function (t) { return !t.done && t.priority === "P1"; }).length;
+    var dueSoonCnt = all.filter(function (t) {
+      if (t.done || !t.dueDate) return false;
+      var p = t.dueDate.split("-");
+      var dt = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+      return daysBetween(new Date(), dt) <= 1;
+    }).length;
+    var compPct = total ? Math.round(100 * doneCnt / total) : 0;
+
+    var h = '<div class="stack">';
+    h += '<div class="todo-kpis">' +
+      '<div class="panel todo-kpi"><span class="label">Open Tasks</span><strong>' + openCnt + '</strong></div>' +
+      '<div class="panel todo-kpi p1"><span class="label">P1 Urgent</span><strong>' + p1Cnt + '</strong></div>' +
+      '<div class="panel todo-kpi soon"><span class="label">Due / Overdue</span><strong>' + dueSoonCnt + '</strong></div>' +
+      '<div class="panel todo-kpi done"><span class="label">Completed (' + compPct + '%)</span><strong>' + doneCnt + '</strong></div>' +
+    '</div>';
+
+    h += '<section class="panel todo-composer"><form data-form="addtodo" class="todo-add-form">' +
+      '<div class="todo-add-main">' +
+        '<input class="input todo-title-input" type="text" name="title" placeholder="Add a new task (e.g. Solve 2024 DSA Tree PYQs)..." maxlength="180" required>' +
+        '<button type="submit" class="btn primary">+ Add Task</button>' +
+      '</div>' +
+      '<div class="todo-add-meta">' +
+        '<select class="select" name="subject" aria-label="Subject">' +
+          '<option value="General">General</option>' +
+          ORDER.map(function (s) { return '<option value="' + s + '">' + s + '</option>'; }).join("") +
+        '</select>' +
+        '<select class="select" name="priority" aria-label="Priority">' +
+          '<option value="P1">P1 · Urgent</option>' +
+          '<option value="P2" selected>P2 · Normal</option>' +
+          '<option value="P3">P3 · Low</option>' +
+        '</select>' +
+        '<input class="input" type="date" name="dueDate" aria-label="Due date" style="flex:0 1 155px">' +
+        '<button type="button" class="btn sm" data-act="togglecomposernotes">' + (ui.composerNotesOpen ? "Hide Note" : "+ Note") + '</button>' +
+      '</div>' +
+      (ui.composerNotesOpen ? '<textarea class="textarea" name="notes" placeholder="Optional task notes, links, or reminders..." style="min-height:66px;margin-top:0"></textarea>' : '') +
+    '</form></section>';
+
+    h += '<div class="todo-toolbar">' +
+      '<input class="input todo-search" id="todo-search" type="search" value="' + esc(ui.todoSearch) + '" placeholder="Search tasks, notes, or steps...">' +
+      '<select class="select" id="todo-sort" aria-label="Sort tasks">' +
+        '<option value="priority"' + (ui.todoSort === "priority" ? " selected" : "") + '>Sort: Priority</option>' +
+        '<option value="due"' + (ui.todoSort === "due" ? " selected" : "") + '>Sort: Due Date</option>' +
+        '<option value="newest"' + (ui.todoSort === "newest" ? " selected" : "") + '>Sort: Newest</option>' +
+      '</select>' +
+      (doneCnt > 0 ? '<button type="button" class="btn sm" data-act="cleartodos">Clear Completed (' + doneCnt + ')</button>' : '') +
+    '</div>';
+
+    h += '<div class="todo-filter-bars">' +
+      '<div class="seg-pills" role="group" aria-label="Task status filter">' +
+        '<button type="button" class="seg-pill' + (ui.todoFilter === "active" ? " active" : "") + '" data-act="todofilter" data-f="active">Active (' + openCnt + ')</button>' +
+        '<button type="button" class="seg-pill' + (ui.todoFilter === "all" ? " active" : "") + '" data-act="todofilter" data-f="all">All (' + total + ')</button>' +
+        '<button type="button" class="seg-pill' + (ui.todoFilter === "p1" ? " active" : "") + '" data-act="todofilter" data-f="p1">P1 (' + p1Cnt + ')</button>' +
+        '<button type="button" class="seg-pill' + (ui.todoFilter === "soon" ? " active" : "") + '" data-act="todofilter" data-f="soon">Due Soon (' + dueSoonCnt + ')</button>' +
+        '<button type="button" class="seg-pill' + (ui.todoFilter === "done" ? " active" : "") + '" data-act="todofilter" data-f="done">Done (' + doneCnt + ')</button>' +
+      '</div>' +
+      '<div class="cal-filters" role="group" aria-label="Filter tasks by subject">' +
+        '<button type="button" class="filter-pill' + (ui.todoSubject === "ALL" ? " active" : "") + '" data-act="todosubj" data-s="ALL">All</button>' +
+        '<button type="button" class="filter-pill' + (ui.todoSubject === "General" ? " active" : "") + '" data-act="todosubj" data-s="General">General</button>' +
+        ORDER.map(function (s) {
+          return '<button type="button" class="filter-pill s-' + s + (ui.todoSubject === s ? " active" : "") + '" data-act="todosubj" data-s="' + s + '">' + s + '</button>';
+        }).join("") +
+      '</div>' +
+    '</div>';
+
+    h += '<div class="todo-list" id="todo-list-wrap">' + renderTodoCardsHtml() + '</div>';
+    h += '</div>';
+    return h;
+  }
+
   /* ---------- Routing & Render ---------- */
   function route() {
     var r = (location.hash || "#today").slice(1);
-    if (r === "today" || r === "calendar" || r === "subjects" || r === "plan" || r === "coverage") return r;
+    if (r === "today" || r === "calendar" || r === "todo" || r === "subjects" || r === "plan" || r === "coverage") return r;
     if (r.indexOf("s-") === 0 && SUBJ[r.slice(2)]) return r;
     return "today";
   }
@@ -1232,12 +1519,29 @@
     }
     if (r === "today") v.innerHTML = viewToday();
     else if (r === "calendar") v.innerHTML = viewCalendar();
+    else if (r === "todo") v.innerHTML = viewTodo();
     else if (r === "subjects") v.innerHTML = viewSubjects();
     else if (r === "coverage") v.innerHTML = viewCoverage();
     else if (r === "plan") v.innerHTML = viewPlan();
     else v.innerHTML = viewSubject(r.slice(2));
 
     syncEditUnitDropdown();
+    var searchEl = document.getElementById("todo-search");
+    if (searchEl) {
+      searchEl.oninput = function () {
+        ui.todoSearch = searchEl.value;
+        var wrap = document.getElementById("todo-list-wrap");
+        if (wrap) wrap.innerHTML = renderTodoCardsHtml();
+      };
+    }
+    var sortEl = document.getElementById("todo-sort");
+    if (sortEl) {
+      sortEl.onchange = function () {
+        ui.todoSort = sortEl.value;
+        var wrap = document.getElementById("todo-list-wrap");
+        if (wrap) wrap.innerHTML = renderTodoCardsHtml();
+      };
+    }
 
     var cur = r.indexOf("s-") === 0 ? "subjects" : (r === "coverage" ? "plan" : r);
     document.querySelectorAll(".desk-nav a, .mobile-tabs a").forEach(function (a) {
@@ -1273,6 +1577,21 @@
         window.__puff(rt.left + 10, rt.top + 10);
       }
       updateCustomTask(Number(t.getAttribute("data-task-toggle")), { done: t.checked });
+    } else if (t.matches && t.matches("input[data-todo-toggle]")) {
+      if (t.checked && window.__puff) {
+        var rtd = t.getBoundingClientRect();
+        window.__puff(rtd.left + 10, rtd.top + 10);
+      }
+      patchTodo(Number(t.getAttribute("data-todo-toggle")), { done: t.checked });
+    } else if (t.matches && t.matches("input[data-subtask-toggle]")) {
+      var parts = t.getAttribute("data-subtask-toggle").split(":");
+      var todoId = Number(parts[0]), stId = parts[1];
+      var found = (dbState.todos || []).find(function (x) { return x.id === todoId; });
+      if (!found) return;
+      var nextSubs = (found.subtasks || []).map(function (st) {
+        return st.id === stId ? Object.assign({}, st, { done: t.checked }) : st;
+      });
+      patchTodo(todoId, { subtasks: nextSubs });
     }
   });
 
@@ -1336,6 +1655,35 @@
       openFocusModal(b.getAttribute("data-s"), b.getAttribute("data-note"));
     } else if (act === "opensummary") {
       openSummaryModal();
+    } else if (act === "todofilter") {
+      ui.todoFilter = b.getAttribute("data-f");
+      render();
+    } else if (act === "todosubj") {
+      ui.todoSubject = b.getAttribute("data-s");
+      render();
+    } else if (act === "togglecomposernotes") {
+      ui.composerNotesOpen = !ui.composerNotesOpen;
+      render();
+    } else if (act === "toggletodoexp") {
+      var eid = Number(b.getAttribute("data-id"));
+      ui.expandedTodoId = ui.expandedTodoId === eid ? null : eid;
+      render();
+    } else if (act === "edittodo") {
+      ui.editingTodoId = Number(b.getAttribute("data-id"));
+      render();
+    } else if (act === "canceltodoedit") {
+      ui.editingTodoId = null;
+      render();
+    } else if (act === "deltodo") {
+      removeTodo(Number(b.getAttribute("data-id")));
+    } else if (act === "cleartodos") {
+      clearCompletedTodos();
+    } else if (act === "delsubtask") {
+      var tdId = Number(b.getAttribute("data-id"));
+      var stId = b.getAttribute("data-st");
+      var tdObj = (dbState.todos || []).find(function (x) { return x.id === tdId; });
+      if (!tdObj) return;
+      patchTodo(tdId, { subtasks: (tdObj.subtasks || []).filter(function (s) { return s.id !== stId; }) });
     }
   });
 
@@ -1358,6 +1706,39 @@
       var next = dayPlan(dIdx).slice();
       next.push(block);
       saveDayPlan(dIdx, next);
+    } else if (form.matches('form[data-form="addtodo"]')) {
+      e.preventDefault();
+      var tTitle = form.elements.title.value.trim();
+      if (!tTitle) return;
+      createTodo({
+        title: tTitle,
+        subject: form.elements.subject.value,
+        priority: form.elements.priority.value,
+        dueDate: form.elements.dueDate.value,
+        notes: form.elements.notes ? form.elements.notes.value.trim() : ""
+      });
+    } else if (form.matches('form[data-form="edittodo"]')) {
+      e.preventDefault();
+      var editId = Number(form.getAttribute("data-id"));
+      var nextT = form.elements.title.value.trim();
+      if (!nextT) return;
+      ui.editingTodoId = null;
+      patchTodo(editId, {
+        title: nextT,
+        subject: form.elements.subject.value,
+        priority: form.elements.priority.value,
+        dueDate: form.elements.dueDate.value,
+        notes: form.elements.notes.value.trim()
+      });
+    } else if (form.matches('form[data-form="addsubtask"]')) {
+      e.preventDefault();
+      var pId = Number(form.getAttribute("data-id"));
+      var stTitle = form.elements.title.value.trim();
+      if (!stTitle) return;
+      var parent = (dbState.todos || []).find(function (x) { return x.id === pId; });
+      if (!parent) return;
+      var nextSt = (parent.subtasks || []).concat([{ id: "st_" + Date.now(), title: stTitle, done: false }]);
+      patchTodo(pId, { subtasks: nextSt });
     }
   });
 
